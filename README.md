@@ -1,1 +1,17 @@
-Pass
+# Codex Backend API Automation Template
+
+Copy the files, including the hidden `.codex/` directory, into a trusted local repository. Fill `docs/project_context.md` with approved service details; `docs/restful_booker_context.md` is an example, not an automatically active policy. Merge `.codex/config.toml` into existing configuration rather than overwriting unrelated settings. Restart the Codex session after configuration changes.
+
+The primary Codex session is the Developer Agent. `AGENTS.md` directs it to read `agents/developer.md` and invoke the named `code_reviewer` subagent before completion. Codex discovers the custom agent in `.codex/agents/code_reviewer.toml`. The reviewer reads the shared rules, project context and its own role file. No GitHub Actions, PR, API key or external orchestration is required for delegation in a signed-in local Codex client.
+
+Start a local session in the repository. Smoke-test with: `Spawn the custom code_reviewer subagent to inspect the current task changes without modifying files. Wait for its report.` In CLI, use `/subagents` to inspect threads. For actual implementation tasks, follow the normal workflow in AGENTS.md. Close completed threads before spawning another when the concurrency limit is one.
+
+The reviewer inherits parent sandbox and approval settings. Its read-only behavior is an instruction, not an enforced separate sandbox. Do not grant unnecessary permissions. Local execution does not imply local model inference. Review is required before requesting separate commit approval; no automatic commit or push.
+
+The reviewer inherits the parent model; high reasoning is requested. Adjust if the chosen model does not support it. The configuration is based on current Codex documentation; verify it in your installed client.
+
+## Automatic pull requests
+
+The [Auto-PR workflow](.github/workflows/auto-pr.yml) opens a pull request into `main` on the first push of a new branch to `Woopman92/toolshop_ai_assisted_tester`. The branch must contain changes relative to `main`. The workflow checks for an existing open pull request before creating one. Later pushes update the same pull request. Review and merging remain manual.
+
+For the repository's built-in `GITHUB_TOKEN` to open pull requests, enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**. Inspect the result in the **Actions** tab. If the creation job fails, fix the cause and rerun that job. [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests).

@@ -1,0 +1,37 @@
+[tool.poetry]
+name = "toolshop-api-tests"
+version = "0.1.0"
+description = "Contract and functional tests for Toolshop Sprint 5"
+authors = []
+package-mode = false
+
+[tool.poetry.dependencies]
+python = "^3.11"
+requests = "2.32.3"
+pytest = "8.3.5"
+allure-pytest = "^2.16.2"
+
+[tool.poetry.group.dev.dependencies]
+flake8 = "7.3.0"
+isort = "6.0.1"
+yapf = "0.43.0"
+vulture = "^2.16"
+pytest-deadfixtures = "<4"
+
+[tool.vulture]
+ignore_names = [
+    "pytestmark",  # pytest reads module-level markers during collection.
+    "service_available",  # pytest runs this session fixture automatically.
+    "rebuild_auth",  # Requests calls this method when following redirects.
+    "auth",  # Requests reads Session.auth when preparing requests.
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+xfail_strict = true
+markers = [
+    "positive: positive API scenarios requiring the service",
+    "negative: negative API scenarios requiring the service",
+    "current_behavior: observed service behavior whose expected result is not defined by the documentation",
+]
