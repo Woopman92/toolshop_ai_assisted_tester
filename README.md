@@ -15,3 +15,7 @@ The reviewer inherits the parent model; high reasoning is requested. Adjust if t
 The [Auto-PR workflow](.github/workflows/auto-pr.yml) opens a pull request into `main` on the first push of a new branch to `Woopman92/toolshop_ai_assisted_tester`. The branch must contain changes relative to `main`. The workflow checks for an existing open pull request before creating one. Later pushes update the same pull request. Review and merging remain manual.
 
 For the repository's built-in `GITHUB_TOKEN` to open pull requests, enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**. Inspect the result in the **Actions** tab. If the creation job fails, fix the cause and rerun that job. [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests).
+
+## Python code quality
+
+The [Python code quality workflow](.github/workflows/tests.yml) runs on pushes outside `main` and can be started manually from the **Actions** tab. Its independent jobs run `make lint` for isort, yapf and flake8, `make vulture` for unused Python code, and `make deadfixtures` for unused pytest fixtures. These checks run without starting Toolshop.
