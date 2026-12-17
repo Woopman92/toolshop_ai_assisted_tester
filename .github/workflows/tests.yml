@@ -21,6 +21,11 @@ jobs:
       - name: Check imports, formatting and lint
         run: make lint
 
+      - name: Intentional merge gate test failure
+        run: |
+          echo "::error::Intentional test failure for required check Lint"
+          exit 1
+
   vulture:
     name: Vulture
     runs-on: ubuntu-latest
