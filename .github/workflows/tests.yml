@@ -42,8 +42,3 @@ jobs:
 
       - name: Check for unused pytest fixtures
         run: make deadfixtures
-
-      - name: Intentional merge gate test failure
-        run: |
-          echo "::error::Intentional test failure for required check Dead fixtures"
-          exit 1
