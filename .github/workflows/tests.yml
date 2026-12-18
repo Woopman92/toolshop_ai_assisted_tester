@@ -8,37 +8,131 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 jobs:
-  lint:
-    name: Lint
+  prepare-image:
+    name: Prepare dependency image
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.prepare.outputs.image }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Reuse or publish dependency image
+        id: prepare
+        shell: bash
+        env:
+          DEPENDENCY_HASH: ${{ hashFiles('Dockerfile', '.dockerignore', 'pyproject.toml', 'poetry.lock') }}
+        run: |
+          repository=$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          image="ghcr.io/$repository:deps-${DEPENDENCY_HASH}"
+          if docker manifest inspect "$image" > /dev/null; then
+            echo "Reusing $image"
+          else
+            docker buildx build --target dependencies --provenance=false --push \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --tag "$image" .
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: Lint
+    needs: prepare-image
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Verify image preparation
+        run: test '${{ needs.prepare-image.result }}' = success
+
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check imports, formatting and lint
-        run: make lint
+        env:
+          PREBUILT_IMAGE: ${{ needs.prepare-image.outputs.image }}
+        run: |
+          docker pull "$PREBUILT_IMAGE"
+          make lint
 
   vulture:
     name: Vulture
+    needs: prepare-image
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Verify image preparation
+        run: test '${{ needs.prepare-image.result }}' = success
+
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check for unused Python code
-        run: make vulture
+        env:
+          PREBUILT_IMAGE: ${{ needs.prepare-image.outputs.image }}
+        run: |
+          docker pull "$PREBUILT_IMAGE"
+          make vulture
 
   deadfixtures:
     name: Dead fixtures
+    needs: prepare-image
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      - name: Verify image preparation
+        run: test '${{ needs.prepare-image.result }}' = success
+
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check for unused pytest fixtures
-        run: make deadfixtures
+        env:
+          PREBUILT_IMAGE: ${{ needs.prepare-image.outputs.image }}
+        run: |
+          docker pull "$PREBUILT_IMAGE"
+          make deadfixtures
