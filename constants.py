@@ -1,6 +1,15 @@
 """Toolshop API paths and local test defaults."""
 
-BASE_URL = 'http://localhost:8091'
+import os
+from urllib.parse import urlsplit
+
+BASE_URL = os.getenv('TOOLSHOP_BASE_URL', 'http://localhost:8091').rstrip('/')
+ENVIRONMENT = (
+    'local'
+    if urlsplit(BASE_URL).hostname in {'localhost', '127.0.0.1', '::1', 'host.docker.internal'} else 'production'
+)
+APP_VERSION = os.getenv('TOOLSHOP_VERSION', '5.0')
+APP_NAME = 'Toolshop'
 REQUEST_TIMEOUT = 10.0
 STATUS_PATH = '/status'
 PRODUCTS_PATH = '/products'
