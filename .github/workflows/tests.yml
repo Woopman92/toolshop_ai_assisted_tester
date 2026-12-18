@@ -44,10 +44,9 @@ jobs:
           if docker manifest inspect "$image" > /dev/null; then
             echo "Reusing $image"
           else
-            docker build --target dependencies \
+            docker buildx build --target dependencies --provenance=false --push \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --tag "$image" .
-            docker push "$image"
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
 
