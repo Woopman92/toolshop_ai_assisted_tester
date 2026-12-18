@@ -1,4 +1,4 @@
-FROM python:3.11-slim-bookworm
+FROM python:3.11-slim-bookworm AS dependencies
 
 ARG POETRY_VERSION=2.1.3
 
@@ -21,11 +21,13 @@ RUN poetry install --with dev --no-root --no-ansi \
     && rm -rf /root/.cache/pypoetry \
     && chown tester:tester /app
 
+USER tester
+
+FROM dependencies AS tests
+
 COPY setup.cfg constants.py ./
 COPY tests/ ./tests/
 COPY checkers/ ./checkers/
 COPY schemas/ ./schemas/
-
-USER tester
 
 CMD ["pytest"]
