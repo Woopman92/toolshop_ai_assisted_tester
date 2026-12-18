@@ -2,7 +2,7 @@
 
 Copy the files, including the hidden `.codex/` directory, into a trusted local repository. Fill `docs/project_context.md` with approved service details; `docs/restful_booker_context.md` is an example, not an automatically active policy. Merge `.codex/config.toml` into existing configuration rather than overwriting unrelated settings. Restart the Codex session after configuration changes.
 
-The primary Codex session is the Developer Agent. `AGENTS.md` directs it to read `agents/developer.md` and invoke the named `code_reviewer` subagent before completion. Codex discovers the custom agent in `.codex/agents/code_reviewer.toml`. The reviewer reads the shared rules, project context and its own role file. No GitHub Actions, PR, API key or external orchestration is required for delegation in a signed-in local Codex client.
+The primary Codex session is the Developer Agent. `AGENTS.md` directs it to read `agents/developer.md` and perform a local review using the built-in default reviewer or self-review. The owner can explicitly request the custom `code_reviewer` subagent registered in `.codex/agents/code_reviewer.toml`. The reviewer reads the shared rules, project context and its own role file. A signed-in local Codex client supports local delegation.
 
 Start a local session in the repository. Smoke-test with: `Spawn the custom code_reviewer subagent to inspect the current task changes without modifying files. Wait for its report.` In CLI, use `/subagents` to inspect threads. For actual implementation tasks, follow the normal workflow in AGENTS.md. Close completed threads before spawning another when the concurrency limit is one.
 

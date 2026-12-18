@@ -9,7 +9,7 @@ TOOLSHOP_DOCKER_BASE_URL ?= http://host.docker.internal:8091
 TOOLSHOP_TIMEOUT ?= 10
 TOOLSHOP_COMPOSE_FILE ?= /Users/agrozniy/practice-software-testing/docker-compose.yml
 
-PYTHON_SOURCES := constants.py tests checkers
+PYTHON_SOURCES := constants.py tests checkers schemas
 CONTAINER := $(DOCKER) run --rm --init
 LOCAL_RUN := VIRTUAL_ENV="$(CURDIR)/.venv" $(POETRY) run
 

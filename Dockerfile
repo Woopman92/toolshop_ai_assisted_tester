@@ -24,6 +24,7 @@ RUN poetry install --with dev --no-root --no-ansi \
 COPY setup.cfg constants.py ./
 COPY tests/ ./tests/
 COPY checkers/ ./checkers/
+COPY schemas/ ./schemas/
 
 USER tester
 

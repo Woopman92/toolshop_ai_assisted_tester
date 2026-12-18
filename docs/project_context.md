@@ -8,6 +8,8 @@
 - Database verification. The owner authorizes direct database access for targeted persistence checks whose result cannot be verified through the API. Scope those queries to test-owned data.
 - Database readiness. After starting the stack and preparing the test database, run `make db-ready` from the automation repository. It runs `php artisan migrate:status --pending=1` in the local API container. An unavailable database, missing migration table or pending migrations prevent the test run. The target only inspects migrations.
 - API readiness. The pytest session fixture checks `GET /status` for HTTP `200`, Sprint 5 and the local Toolshop environment. It makes up to three attempts with a one-second retry delay and a three-second status timeout. It exits with a nonzero status and diagnostics after repeated failure.
+- Test layout. Group tests by API category and operation in `tests/<category>/<operation>/`, for example `tests/product/get_products/`. Keep operation-specific test modules and fixtures in the operation directory.
+- JSON response checks. Store operation-specific JSON Schema definitions in `schemas/` and validate them with `jsonschema` (Draft 2020-12). Each response checker verifies the media type, parses JSON once, checks the schema and then calls a separate value-checking function.
 
 The following project details remain to be agreed before they are required by implementation.
 
@@ -21,4 +23,4 @@ The following project details remain to be agreed before they are required by im
 - Local agent platform / reviewer invocation mechanism / permitted tools:
 - Review snapshot identification and source-code data policy:
 
-The primary Codex session acts as Developer Agent and delegates independent review to `code_reviewer`, registered in `.codex/agents/code_reviewer.toml`.
+The primary Codex session acts as Developer Agent. Use the built-in default reviewer or self-review for required reviews. Invoke the custom `code_reviewer` registered in `.codex/agents/code_reviewer.toml` only at the owner's explicit request.
