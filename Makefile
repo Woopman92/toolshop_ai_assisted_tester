@@ -31,7 +31,7 @@ ALLURE_PYTEST = sh -c 'status=0; \
 DOCKER_TEST_RUN := $(CONTAINER) --env TOOLSHOP_BASE_URL="$(TOOLSHOP_DOCKER_BASE_URL)" --env TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" --env TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" --env TOOLSHOP_DB_NAME --env TOOLSHOP_DB_PORT --env TOOLSHOP_DB_USER --env TOOLSHOP_DB_PASSWORD
 LOCAL_TEST_RUN = TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" $(LOCAL_RUN)
 
-.PHONY: help build db-ready db-models test test-local report-dir test-allure test-allure-local \
+.PHONY: help build db-ready test test-local report-dir test-allure test-allure-local \
 	lint lint-local vulture vulture-local deadfixtures deadfixtures-local format format-local
 
 # Show available development commands.
@@ -39,7 +39,6 @@ help:
 	@printf '%s\n' \
 		'make build   Build the test image' \
 		'make db-ready   Check the local Toolshop database and its migration status' \
-		'make db-models  Regenerate the static Peewee models from the migrated database' \
 		'make test    Build the image and run pytest (PYTEST_ARGS="..." for options)' \
 		'make test-allure        Run container tests and archive Allure results' \
 		'make test-allure-local  Run local tests and archive Allure results' \
@@ -61,10 +60,6 @@ build:
 # Check database readiness as part of local stand preparation.
 db-ready:
 	$(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan migrate:status --pending=1
-
-# Reflect the migrated schema through pwiz and update the static model source.
-db-models: db-ready
-	TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" $(LOCAL_RUN) python -m helpers.generate_database_models
 
 # Run the API test suite.
 test: build

@@ -9,7 +9,9 @@ from time import sleep
 import bcrypt
 import pytest
 import ulid
+from peewee import Model
 from peewee import MySQLDatabase
+from playhouse.reflection import Introspector
 from requests import RequestException
 
 from checkers.errors import CleanupError
@@ -20,10 +22,7 @@ from constants import ENVIRONMENT
 from constants import HEALTH_ATTEMPTS
 from constants import HEALTH_RETRY_DELAY
 from constants import REQUEST_TIMEOUT
-from helpers.database import BaseModel
-from helpers.database import ProductImages
-from helpers.database import Users
-from helpers.database_connection import configure_database
+from helpers.database import configure_database
 from tests.client import ApiClient
 from tests.session import ApiSession
 
@@ -89,7 +88,28 @@ def db() -> Iterator[MySQLDatabase]:
         yield database
 
 
-def delete_reference_record(model: type[BaseModel], record_id: str, created: bool) -> None:
+@pytest.fixture(scope='session')
+def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
+    """Reflect the required reference tables once per test session.
+
+    Args:
+        db: Connected local database.
+
+    Returns:
+        Models keyed by their database table names.
+
+    Raises:
+        RuntimeError: A required table is missing from the migrated schema.
+    """
+    tables = ['users', 'product_images']
+    models = Introspector.from_database(db).generate_models(table_names=tables)
+    missing = set(tables) - models.keys()
+    if missing:
+        raise RuntimeError(f'Missing database models: {sorted(missing)}')
+    return models
+
+
+def delete_reference_record(model: type[Model], record_id: str, created: bool) -> None:
     """Clean up a session-owned database row by its generated identifier.
 
     Args:
@@ -109,11 +129,12 @@ def delete_reference_record(model: type[BaseModel], record_id: str, created: boo
 
 
 @pytest.fixture(scope='session')
-def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
+def admin_token(db: MySQLDatabase, db_models: dict[str, type[Model]], api: ApiClient) -> Iterator[str]:
     """Create a session-owned administrator and obtain a bearer token.
 
     Args:
         db: Local database connection.
+        db_models: Reflected reference table models.
         api: Guest API client.
 
     Yields:
@@ -122,6 +143,7 @@ def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
     Raises:
         ValueError: Authentication did not return a usable token.
     """
+    user_model = db_models['users']
     record_id = str(ulid.new())
     email = f'qa-{record_id.lower()}@example.invalid'
     password = token_urlsafe(24)
@@ -130,7 +152,7 @@ def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
     created = False
     try:
         with db.atomic():
-            Users.create(
+            user_model.create(
                 id=record_id, first_name='QA', last_name='Admin', email=email, password=password_hash, role='admin'
             )
         created = True
@@ -140,19 +162,21 @@ def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
             raise ValueError('Administrator login did not return a usable bearer token')
         yield token
     finally:
-        delete_reference_record(Users, record_id, created)
+        delete_reference_record(user_model, record_id, created)
 
 
 @pytest.fixture(scope='session')
-def product_image(db: MySQLDatabase) -> Iterator[dict[str, str]]:
+def product_image(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[dict[str, str]]:
     """Create the image metadata used by catalog scenarios.
 
     Args:
         db: Local database connection.
+        db_models: Reflected reference table models.
 
     Yields:
         Expected fields of the session-owned image record.
     """
+    image_model = db_models['product_images']
     record_id = str(ulid.new())
     image = {
         'id': record_id,
@@ -166,8 +190,8 @@ def product_image(db: MySQLDatabase) -> Iterator[dict[str, str]]:
     created = False
     try:
         with db.atomic():
-            ProductImages.create(**image)
+            image_model.create(**image)
         created = True
         yield image
     finally:
-        delete_reference_record(ProductImages, record_id, created)
+        delete_reference_record(image_model, record_id, created)

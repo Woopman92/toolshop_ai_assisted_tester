@@ -24,7 +24,6 @@ vulture = "^2.16"
 pytest-deadfixtures = "<4"
 
 [tool.vulture]
-exclude = ["*/helpers/database.py"]  # Generated ORM fields are used dynamically by Peewee.
 ignore_names = [
     "pytestmark",  # pytest reads module-level markers during collection.
     "service_available",  # pytest runs this session fixture automatically.
