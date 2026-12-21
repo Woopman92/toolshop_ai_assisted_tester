@@ -27,7 +27,7 @@ Toolshop documentation:
 ├── tests/
 │   ├── client.py              # Endpoint-specific ApiClient methods
 │   ├── session.py             # HTTP session and request authentication
-│   ├── conftest.py            # Shared fixtures and API readiness check
+│   ├── conftest.py            # Shared fixtures, API readiness and database cleanup
 │   └── product/
 │       └── get_products/      # GET /products test modules
 ├── checkers/                  # Response schema and value checks
@@ -36,12 +36,13 @@ Toolshop documentation:
 ├── schemas/                   # Operation-specific JSON Schema definitions
 │   └── get_products.py
 ├── helpers/                   # Shared test helpers
-│   └── database.py            # Database connection configuration
+│   └── database.py            # Database connection and cleanup table lists
 ├── constants.py               # API paths and default connection settings
 ├── pyproject.toml             # Poetry dependencies and pytest configuration
 ├── poetry.lock                # Locked dependency versions
 ├── setup.cfg                  # isort, yapf and flake8 configuration
 ├── Dockerfile                 # Dependency and complete test images
+├── docker-compose.test.yml    # Toolshop database cache override for local testing
 ├── .dockerignore              # Docker build context exclusions
 ├── .gitignore                 # Git exclusions for generated and local files
 ├── Makefile                   # Docker and virtual environment commands
@@ -70,20 +71,21 @@ git clone https://github.com/testsmith-io/practice-software-testing.git
 git clone https://github.com/Woopman92/toolshop_ai_assisted_tester.git
 ```
 
-Start the standard Sprint 5 service from its repository.
+Start the standard Sprint 5 service from its repository with the test cache override. This stores Laravel's API cache in the dedicated MariaDB database, allowing the pytest cleanup to remove cached responses.
 
 ```sh
 cd practice-software-testing
-SPRINT=sprint5 docker compose up -d
+SPRINT=sprint5 docker compose -f docker-compose.yml -f docker-compose.override.yml \
+  -f ../toolshop_ai_assisted_tester/docker-compose.test.yml up -d
 ```
 
-Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data and clean them up after use.
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. Administrator and image data are cleared after the session. Keep the database exclusive to sequential test runs.
 
 ```sh
 SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
 ```
 
-Switch to the test repository and check the database migration status before running pytest.
+Switch to the test repository and check the database migration status and cache configuration before running pytest.
 
 ```sh
 cd ../toolshop_ai_assisted_tester

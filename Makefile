@@ -38,7 +38,7 @@ LOCAL_TEST_RUN = TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" TOOLSHOP_VERSION="$(TO
 help:
 	@printf '%s\n' \
 		'make build   Build the test image' \
-		'make db-ready   Check the local Toolshop database and its migration status' \
+		'make db-ready   Check the local Toolshop database, migrations and database cache' \
 		'make test    Build the image and run pytest (PYTEST_ARGS="..." for options)' \
 		'make test-allure        Run container tests and archive Allure results' \
 		'make test-allure-local  Run local tests and archive Allure results' \
@@ -57,9 +57,12 @@ help:
 build:
 	$(DOCKER) build --tag "$(IMAGE)" .
 
-# Check database readiness as part of local stand preparation.
+# Check database readiness and the cache configuration required for test isolation.
 db-ready:
 	$(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan migrate:status --pending=1
+	@cache_config=$$($(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan config:show cache.default --no-ansi) && \
+		printf '%s\n' "$$cache_config" | grep -Eq 'cache\.default[.[:space:]]+database[[:space:]]*$$' \
+		|| { echo 'Toolshop must use CACHE_DRIVER=database; start it with docker-compose.test.yml.' >&2; exit 1; }
 
 # Run the API test suite.
 test: build

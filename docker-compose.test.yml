@@ -1,0 +1,5 @@
+# Store the API cache in the dedicated test database so pytest can clear it.
+services:
+  laravel-api:
+    environment:
+      CACHE_DRIVER: database

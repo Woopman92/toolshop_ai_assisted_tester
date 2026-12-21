@@ -15,7 +15,6 @@ STATUS_PATH = '/status'
 PRODUCTS_PATH = '/products'
 BRANDS_PATH = '/brands'
 CATEGORIES_PATH = '/categories'
-LOGIN_PATH = '/users/login'
 DB_HOST = urlsplit(BASE_URL).hostname
 DB_NAME = os.getenv('TOOLSHOP_DB_NAME', 'toolshop')
 DB_PORT = os.getenv('TOOLSHOP_DB_PORT', '3306')

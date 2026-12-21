@@ -8,7 +8,6 @@ from requests import Response
 from constants import BRANDS_PATH
 from constants import CATEGORIES_PATH
 from constants import HEALTH_TIMEOUT
-from constants import LOGIN_PATH
 from constants import PRODUCTS_PATH
 from constants import STATUS_PATH
 from tests.session import ApiSession
@@ -30,8 +29,7 @@ class ApiClient:
         *,
         timeout: float | None = None,
         params: dict[str, str | int] | None = None,
-        payload: dict[str, Any] | None = None,
-        token: str | None = None
+        payload: dict[str, Any] | None = None
     ) -> Response:
         """Send an API request and validate the HTTP status.
 
@@ -42,7 +40,6 @@ class ApiClient:
             timeout: Optional request timeout override in seconds.
             params: Optional query parameters.
             payload: Optional JSON request body.
-            token: Optional bearer token for this request.
 
         Returns:
             The response with the expected status.
@@ -51,13 +48,11 @@ class ApiClient:
             AssertionError: The response status differs from the expected status.
             requests.RequestException: The request fails.
         """
-        headers = {'Authorization': f'Bearer {token}'} if token else None
         response = self.session.request(
             method,
             f'{self.base_url}{path}',
             params=params,
             json=payload,
-            headers=headers,
             timeout=self.timeout if timeout is None else timeout,
             allow_redirects=False
         )
@@ -88,19 +83,6 @@ class ApiClient:
             The product page response.
         """
         return self._request('GET', PRODUCTS_PATH, expected_status_code, params=params)
-
-    def login_customer(self, email: str, password: str, *, expected_status_code: int = 200) -> Response:
-        """Authenticate a user.
-
-        Args:
-            email: User email.
-            password: User password.
-            expected_status_code: Required HTTP status.
-
-        Returns:
-            The login response.
-        """
-        return self._request('POST', LOGIN_PATH, expected_status_code, payload={'email': email, 'password': password})
 
     def store_brand(self, payload: dict[str, Any], *, expected_status_code: int = 201) -> Response:
         """Create a brand.
@@ -137,42 +119,3 @@ class ApiClient:
             The creation response.
         """
         return self._request('POST', PRODUCTS_PATH, expected_status_code, payload=payload)
-
-    def delete_brand(self, record_id: str, token: str, *, expected_status_code: int = 204) -> Response:
-        """Delete a brand as an administrator.
-
-        Args:
-            record_id: Brand ID.
-            token: Administrator bearer token.
-            expected_status_code: Required HTTP status.
-
-        Returns:
-            The deletion response.
-        """
-        return self._request('DELETE', f'{BRANDS_PATH}/{record_id}', expected_status_code, token=token)
-
-    def delete_category(self, record_id: str, token: str, *, expected_status_code: int = 204) -> Response:
-        """Delete a category as an administrator.
-
-        Args:
-            record_id: Category ID.
-            token: Administrator bearer token.
-            expected_status_code: Required HTTP status.
-
-        Returns:
-            The deletion response.
-        """
-        return self._request('DELETE', f'{CATEGORIES_PATH}/{record_id}', expected_status_code, token=token)
-
-    def delete_product(self, record_id: str, token: str, *, expected_status_code: int = 204) -> Response:
-        """Delete a product as an administrator.
-
-        Args:
-            record_id: Product ID.
-            token: Administrator bearer token.
-            expected_status_code: Required HTTP status.
-
-        Returns:
-            The deletion response.
-        """
-        return self._request('DELETE', f'{PRODUCTS_PATH}/{record_id}', expected_status_code, token=token)

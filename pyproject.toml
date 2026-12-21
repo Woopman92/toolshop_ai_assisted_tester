@@ -27,6 +27,7 @@ pytest-deadfixtures = "<4"
 ignore_names = [
     "pytestmark",  # pytest reads module-level markers during collection.
     "service_available",  # pytest runs this session fixture automatically.
+    "clean_test_data",  # pytest runs this function-scoped fixture automatically.
     "rebuild_auth",  # Requests calls this method when following redirects.
     "auth",  # Requests reads Session.auth when preparing requests.
 ]

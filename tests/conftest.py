@@ -9,8 +9,10 @@ from time import sleep
 import bcrypt
 import pytest
 import ulid
+from peewee import SQL
 from peewee import Model
 from peewee import MySQLDatabase
+from peewee import Table
 from playhouse.reflection import Introspector
 from requests import RequestException
 
@@ -22,6 +24,9 @@ from constants import ENVIRONMENT
 from constants import HEALTH_ATTEMPTS
 from constants import HEALTH_RETRY_DELAY
 from constants import REQUEST_TIMEOUT
+from helpers.database import SESSION_DATA_TABLES
+from helpers.database import TEST_DATA_TABLES
+from helpers.database import clear_tables
 from helpers.database import configure_database
 from tests.client import ApiClient
 from tests.session import ApiSession
@@ -71,8 +76,11 @@ def service_available(api: ApiClient) -> None:
 
 
 @pytest.fixture(scope='session')
-def db() -> Iterator[MySQLDatabase]:
+def db(service_available: None) -> Iterator[MySQLDatabase]:
     """Open a Peewee connection to the dedicated local Toolshop database.
+
+    Args:
+        service_available: API readiness dependency, completed before any database access.
 
     Yields:
         A connected database using the PyMySQL driver.
@@ -85,6 +93,16 @@ def db() -> Iterator[MySQLDatabase]:
     except ValueError as error:
         pytest.exit(str(error), returncode=2)
     with database.connection_context():
+        # Bulk cleanup is authorized only for a fresh, dedicated test store.
+        for name in (*TEST_DATA_TABLES, *SESSION_DATA_TABLES):
+            if name == 'cache':
+                continue
+            table = Table(name).bind(database)
+            if table.select(SQL('1')).exists():
+                pytest.exit(
+                    f'Expected an empty test table: {name}. Prepare the dedicated database first.', returncode=2
+                )
+        clear_tables(database, ('cache', ))
         yield database
 
 
@@ -109,89 +127,67 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
     return models
 
 
-def delete_reference_record(model: type[Model], record_id: str, created: bool) -> None:
-    """Clean up a session-owned database row by its generated identifier.
+@pytest.fixture(scope='session', autouse=True)
+def reference_data(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[dict[str, dict[str, str]]]:
+    """Create the administrator and image shared by the local test session.
 
     Args:
-        model: Peewee model for the reference table.
-        record_id: Test-generated ULID.
-        created: Whether the insert completed successfully.
-
-    Raises:
-        CleanupError: The owned row could not be removed.
-    """
-    try:
-        deleted = model.delete().where(model.id == record_id).execute()
-        if created and deleted != 1:
-            raise CleanupError(f'Expected to delete one {model.__name__} row with ID {record_id}, deleted {deleted}')
-    except Exception as error:
-        raise CleanupError(f'Failed to clean up {model.__name__} with ID {record_id}') from error
-
-
-@pytest.fixture(scope='session')
-def admin_token(db: MySQLDatabase, db_models: dict[str, type[Model]], api: ApiClient) -> Iterator[str]:
-    """Create a session-owned administrator and obtain a bearer token.
-
-    Args:
-        db: Local database connection.
-        db_models: Reflected reference table models.
-        api: Guest API client.
-
-    Yields:
-        Administrator token for explicit use by cleanup requests.
-
-    Raises:
-        ValueError: Authentication did not return a usable token.
-    """
-    user_model = db_models['users']
-    record_id = str(ulid.new())
-    email = f'qa-{record_id.lower()}@example.invalid'
-    password = token_urlsafe(24)
-    # Laravel's bcrypt driver uses the PHP-compatible $2y$ prefix.
-    password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode().replace('$2b$', '$2y$', 1)
-    created = False
-    try:
-        with db.atomic():
-            user_model.create(
-                id=record_id, first_name='QA', last_name='Admin', email=email, password=password_hash, role='admin'
-            )
-        created = True
-        response = api.login_customer(email, password)
-        token = response.json().get('access_token')
-        if not isinstance(token, str) or not token:
-            raise ValueError('Administrator login did not return a usable bearer token')
-        yield token
-    finally:
-        delete_reference_record(user_model, record_id, created)
-
-
-@pytest.fixture(scope='session')
-def product_image(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[dict[str, str]]:
-    """Create the image metadata used by catalog scenarios.
-
-    Args:
-        db: Local database connection.
+        db: Connected local database.
         db_models: Reflected reference table models.
 
     Yields:
-        Expected fields of the session-owned image record.
+        Administrator credentials and image metadata for API scenarios.
     """
-    image_model = db_models['product_images']
-    record_id = str(ulid.new())
+    admin_id = str(ulid.new())
+    admin = {'email': f'qa-{admin_id.lower()}@example.invalid', 'password': token_urlsafe(24)}
+    # Laravel uses the PHP-compatible $2y$ bcrypt prefix.
+    password_hash = bcrypt.hashpw(admin['password'].encode(), bcrypt.gensalt()).decode().replace('$2b$', '$2y$', 1)
+    image_id = str(ulid.new())
     image = {
-        'id': record_id,
+        'id': image_id,
         'by_name': 'QA fixture',
         'by_url': 'https://example.invalid/author',
         'source_name': 'QA source',
         'source_url': 'https://example.invalid/source',
-        'file_name': f'{record_id.lower()}.avif',
+        'file_name': f'{image_id.lower()}.avif',
         'title': 'QA product image',
     }
-    created = False
     try:
         with db.atomic():
-            image_model.create(**image)
-        created = True
-        yield image
+            db_models['users'].create(
+                id=admin_id,
+                first_name='QA',
+                last_name='Admin',
+                email=admin['email'],
+                password=password_hash,
+                role='admin'
+            )
+            db_models['product_images'].create(**image)
+        yield {'admin': admin, 'image': image}
     finally:
-        delete_reference_record(image_model, record_id, created)
+        clear_tables(db, SESSION_DATA_TABLES)
+
+
+@pytest.fixture(autouse=True)
+def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterator[None]:
+    """Empty the test data tables after every test, including failed setup.
+
+    Args:
+        db: Connected local test database.
+        request: Pytest fixture request for stopping an unhealthy session.
+
+    Yields:
+        Control to the test and its operation-specific fixtures.
+
+    Raises:
+        CleanupError: Cleanup failed and the remaining tests must not run.
+    """
+    try:
+        yield
+    finally:
+        try:
+            clear_tables(db, TEST_DATA_TABLES)
+        except CleanupError:
+            # Pytest reads this attribute when deciding whether to run the next test.
+            request.session.shouldstop = 'Test database cleanup failed'  # noqa
+            raise
