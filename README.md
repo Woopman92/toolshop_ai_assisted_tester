@@ -1,27 +1,189 @@
-# Codex Backend API Automation Template
+# Toolshop API Tests
 
-Copy the files, including the hidden `.codex/` directory, into a trusted local repository. Fill `docs/project_context.md` with approved service details; `docs/restful_booker_context.md` is an example, not an automatically active policy. Merge `.codex/config.toml` into existing configuration rather than overwriting unrelated settings. Restart the Codex session after configuration changes.
+## 1. Overview
 
-The primary Codex session is the Developer Agent. `AGENTS.md` directs it to read `agents/developer.md` and perform a local review using the built-in default reviewer or self-review. The owner can explicitly request the custom `code_reviewer` subagent registered in `.codex/agents/code_reviewer.toml`. The reviewer reads the shared rules, project context and its own role file. A signed-in local Codex client supports local delegation.
+A Python API test suite for [Practice Software Testing (Toolshop)](https://practicesoftwaretesting.com/), an online tool store designed for practicing software testing. The suite targets the standard Sprint 5 backend running locally.
 
-Start a local session in the repository. Smoke-test with: `Spawn the custom code_reviewer subagent to inspect the current task changes without modifying files. Wait for its report.` In CLI, use `/subagents` to inspect threads. For actual implementation tasks, follow the normal workflow in AGENTS.md. Close completed threads before spawning another when the concurrency limit is one.
+Tests use pytest, Requests and JSON Schema to check HTTP status codes, response formats, schemas and field values. The suite is being developed, with initial coverage of `GET /products`.
 
-The reviewer inherits parent sandbox and approval settings. Its read-only behavior is an instruction, not an enforced separate sandbox. Do not grant unnecessary permissions. Local execution does not imply local model inference. Review is required before requesting separate commit approval; no automatic commit or push.
+Toolshop documentation:
 
-The reviewer inherits the parent model; high reasoning is requested. Adjust if the chosen model does not support it. The configuration is based on current Codex documentation; verify it in your installed client.
+- [Project documentation](https://testsmith-io.github.io/practice-software-testing/#/)
+- [Sprint 5 documentation](https://github.com/testsmith-io/practice-software-testing/blob/main/docs/sprints/sprint5.md)
+- [Docker setup](https://testsmith-io.github.io/practice-software-testing/#/getting-started?id=docker-setup)
+- [Local Swagger API documentation](http://localhost:8091/api/documentation) (requires a running Toolshop instance)
 
-## Automatic pull requests
+## 2. Structure
 
-The [Auto-PR workflow](.github/workflows/auto-pr.yml) opens a pull request into `main` on the first push of a new branch to `Woopman92/toolshop_ai_assisted_tester`. The branch must contain changes relative to `main`. The workflow checks for an existing open pull request before creating one. Later pushes update the same pull request. Review and merging remain manual.
+```text
+.
+├── .codex/                    # Codex configuration and reviewer registration
+├── .github/workflows/
+│   ├── auto-pr.yml             # Open a PR on the first push of a new branch
+│   └── tests.yml               # Run Python code quality checks using GHCR images
+├── agents/                    # Developer and reviewer instructions
+├── docs/
+│   └── project_context.md      # Toolshop-specific project details
+├── tests/
+│   ├── client.py              # Endpoint-specific ApiClient methods
+│   ├── session.py             # HTTP session and request authentication
+│   ├── conftest.py            # Shared fixtures and API readiness check
+│   └── product/
+│       └── get_products/      # GET /products test modules
+├── checkers/                  # Response schema and value checks
+│   └── get_products.py
+├── schemas/                   # Operation-specific JSON Schema definitions
+│   └── get_products.py
+├── constants.py               # API paths and default connection settings
+├── pyproject.toml             # Poetry dependencies and pytest configuration
+├── poetry.lock                # Locked dependency versions
+├── setup.cfg                  # isort, yapf and flake8 configuration
+├── Dockerfile                 # Dependency and complete test images
+├── .dockerignore              # Docker build context exclusions
+├── .gitignore                 # Git exclusions for generated and local files
+├── Makefile                   # Docker and virtual environment commands
+├── AGENTS.md                  # Project development instructions
+└── README.md                  # Project usage guide
+```
 
-For the repository's built-in `GITHUB_TOKEN` to open pull requests, enable **Settings → Actions → General → Workflow permissions → Allow GitHub Actions to create and approve pull requests**. Inspect the result in the **Actions** tab. If the creation job fails, fix the cause and rerun that job. [GitHub Actions repository settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests).
+Test directories follow `tests/<category>/<operation>/`. Each operation can contain positive and negative test modules and its own fixtures.
 
-## Python code quality
+## 3. Requirements
 
-The [Python code quality workflow](.github/workflows/tests.yml) runs on pushes outside `main` and can be started manually from the **Actions** tab. Its independent jobs run `make lint` for isort, yapf and flake8, `make vulture` for unused Python code, and `make deadfixtures` for unused pytest fixtures. These checks run without starting Toolshop.
+| Run mode | Required tools |
+| --- | --- |
+| Both | Git, GNU Make, Docker Engine or Docker Desktop with Docker Compose for the local Toolshop service |
+| Docker | A running Docker daemon and network access from the test container to the local API |
+| Virtual environment | Python 3.11, Poetry (2.1.3 is used in the test image) and a project `.venv` |
 
-The `Prepare dependency image` job publishes the Dockerfile's `dependencies` stage to GitHub Container Registry (GHCR) using `GITHUB_TOKEN`. Its image tag is derived from the contents of `Dockerfile`, `.dockerignore`, `pyproject.toml` and `poetry.lock`. An existing tag is reused, and a missing tag triggers a build and publication. Each quality job pulls the selected image and uses `PREBUILT_IMAGE` to run its Make target against a read-only mount of the current checkout. The three required checks keep their existing names and fail if image preparation fails.
+The Make commands use a POSIX shell. Docker image builds require access to the Docker registry and PyPI. Local dependency installation requires access to PyPI. The default container API address uses the Docker Desktop host name `host.docker.internal`. The default Toolshop development stack requires free host ports `4200`, `8091`, `8000`, `3306`, `1025` and `1080`.
 
-The publishing job requires `packages: write`, and the quality jobs require `packages: read`. If access to an existing GHCR package is restricted, grant this repository access in the package's **Manage Actions access** settings. The first successful publication creates the package. Local Make commands build the complete test image by default. The dependency image can also be used locally by setting `PREBUILT_IMAGE` to an available image reference when running a quality target.
+### Prepare the local Toolshop service
 
-The publishing job uses Buildx to push a single-platform dependency image directly to GHCR with provenance attestations disabled. This avoids the additional attestation manifest produced by the default BuildKit configuration.
+Clone the service source and the test repository into the same parent directory, or use existing checkouts.
+
+```sh
+git clone https://github.com/testsmith-io/practice-software-testing.git
+git clone https://github.com/Woopman92/toolshop_ai_assisted_tester.git
+```
+
+Start the standard Sprint 5 service from its repository.
+
+```sh
+cd practice-software-testing
+SPRINT=sprint5 docker compose up -d
+```
+
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and loads seed data. Run it only against a dedicated local test database.
+
+```sh
+SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh --seed
+```
+
+Switch to the test repository and check the database migration status before running pytest.
+
+```sh
+cd ../toolshop_ai_assisted_tester
+make db-ready TOOLSHOP_COMPOSE_FILE=../practice-software-testing/docker-compose.yml
+```
+
+Adjust `TOOLSHOP_COMPOSE_FILE` if the service checkout is located elsewhere. The API is available at `http://localhost:8091`. A session-level check of `GET /status` with bounded retries verifies API availability, version and environment before running scenarios.
+
+After completing API tests and cleanup, stop the service from its repository.
+
+```sh
+cd ../practice-software-testing
+SPRINT=sprint5 docker compose stop
+```
+
+## 4. Code Style
+
+- Follow `setup.cfg`. Use isort with one import per line, yapf with Google style and four-space indentation, and flake8 with a maximum line length of 120 characters.
+- Add function type annotations. Write comments and Google-style docstrings in English. Use applicable `Args`, `Returns` or `Yields`, and `Raises` sections. For `check_` functions, use `@allure.step` for the summary.
+- Use snake_case category and operation directory names. Name test modules `test_<operation>_positive.py` or `test_<operation>_negative.py` and apply the corresponding pytest marker.
+- Group related tests into classes and label scenarios with `allure.story`, classes with `allure.feature`, and endpoint groups with `allure.epic`.
+- Arrange scenarios in preparation, request and verification order. Send requests through `ApiClient`, store the response and validate its schema before checking values.
+- Use test-owned data for write scenarios, clean it up after tests and keep credentials out of source code and logs unless they are public demo credentials.
+- Run the formatting and quality commands before committing changes. See [AGENTS.md](AGENTS.md) for the shared development conventions.
+
+## 5. Docker Run
+
+From the test repository, with Docker running and the Toolshop service prepared:
+
+```sh
+make build        # Build the complete test image
+make test         # Run API tests
+make test-allure  # Run tests and archive Allure results
+make lint         # Check imports, formatting and lint rules
+make vulture      # Scan for potentially unused Python code
+make deadfixtures # Check for unused pytest fixtures
+make format       # Apply isort and yapf to the host sources
+```
+
+Container commands build the test image by default and use Docker's build cache. Python and Poetry are installed in the image. Code quality checks and formatting can run independently of the Toolshop service. Run `make help` to list the available commands.
+
+Use `PYTEST_ARGS` to select scenarios or pass additional pytest options.
+
+```sh
+make test PYTEST_ARGS="tests/product/get_products -q"
+make test PYTEST_ARGS="-m positive -q"
+make test PYTEST_ARGS="--collect-only -q"
+```
+
+The default container API URL is `http://host.docker.internal:8091`. If necessary, configure a host address reachable from the container using `TOOLSHOP_DOCKER_BASE_URL`.
+
+## 6. Virtual Environment Run
+
+From the test repository, install the locked dependencies, including development tools, into a project-local `.venv`.
+
+```sh
+POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --with dev --no-root
+```
+
+Run the local commands through Poetry using Make.
+
+```sh
+make test-local
+make test-allure-local
+make lint-local
+make vulture-local
+make deadfixtures-local
+make format-local
+```
+
+The local test target uses `http://localhost:8091` by default and accepts the same pytest options.
+
+```sh
+make test-local PYTEST_ARGS="tests/product/get_products -q"
+make test-local PYTEST_ARGS="-m positive -q"
+```
+
+## 7. Configuration and Reports
+
+| Make variable | Default | Purpose |
+| --- | --- | --- |
+| `TOOLSHOP_BASE_URL` | `http://localhost:8091` | API address for virtual environment tests |
+| `TOOLSHOP_DOCKER_BASE_URL` | `http://host.docker.internal:8091` | API address for container tests |
+| `TOOLSHOP_VERSION` | `5.0` | Expected API version in the readiness response |
+| `TOOLSHOP_TIMEOUT` | `10` | Regular API request timeout in seconds |
+| `TOOLSHOP_COMPOSE_FILE` | `/Users/agrozniy/practice-software-testing/docker-compose.yml` | Service Compose file for `make db-ready` |
+| `IMAGE` | `toolshop-api-tests:local` | Complete locally built test image |
+| `PYTEST_ARGS` | Empty | Additional pytest arguments |
+
+Pass overrides on the Make command line when needed.
+
+```sh
+make test-local TOOLSHOP_TIMEOUT=15 PYTEST_ARGS="-q"
+```
+
+The readiness check derives the expected environment from the API URL. It expects `local` for localhost, loopback addresses and `host.docker.internal`.
+
+Both Allure targets produce raw results in `allure_reports/results/` and a ZIP archive at `allure_reports/results.zip`. To view an interactive report, install the Allure Report 2 command-line tool and run:
+
+```sh
+allure serve allure_reports/results
+```
+
+## 8. GitHub Actions
+
+The [code quality workflow](.github/workflows/tests.yml) runs Lint, Vulture and Dead fixtures as separate checks. It pulls a reusable dependency image from GitHub Container Registry and runs the checks against the current checkout. The [automatic PR workflow](.github/workflows/auto-pr.yml) opens a pull request on the first push of a new branch.
