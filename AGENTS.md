@@ -42,4 +42,4 @@ Use Python, pytest, Poetry and Git. Default tools are flake8, isort and yapf con
 ## Completion standard
 Implement only the agreed scope. New and modified tests and relevant regression scenarios must be checked; full suite runs depend on risk. No unexplained failures or setup/cleanup errors. Formatting and lint checks must pass when applicable. Update affected documentation. Disclose checks not run and limitations; never claim unverified behavior. A commit is not required for completion and requires separate owner approval.
 
-See the local review procedure in `agents/developer.md`.
+The Developer Agent follows the local review workflow in `agents/developer.md`. The independent reviewer follows its own role file.
