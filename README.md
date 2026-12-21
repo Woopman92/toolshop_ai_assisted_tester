@@ -31,9 +31,12 @@ Toolshop documentation:
 │   └── product/
 │       └── get_products/      # GET /products test modules
 ├── checkers/                  # Response schema and value checks
-│   └── get_products.py
+│   ├── get_products.py
+│   └── errors.py              # Cleanup error type
 ├── schemas/                   # Operation-specific JSON Schema definitions
 │   └── get_products.py
+├── helpers/                   # Test database mappings and shared helpers
+│   └── database.py            # Peewee models for session reference data
 ├── constants.py               # API paths and default connection settings
 ├── pyproject.toml             # Poetry dependencies and pytest configuration
 ├── poetry.lock                # Locked dependency versions
@@ -74,10 +77,10 @@ cd practice-software-testing
 SPRINT=sprint5 docker compose up -d
 ```
 
-Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and loads seed data. Run it only against a dedicated local test database.
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data and clean them up after use.
 
 ```sh
-SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh --seed
+SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
 ```
 
 Switch to the test repository and check the database migration status before running pytest.
@@ -166,6 +169,10 @@ make test-local PYTEST_ARGS="-m positive -q"
 | `TOOLSHOP_DOCKER_BASE_URL` | `http://host.docker.internal:8091` | API address for container tests |
 | `TOOLSHOP_VERSION` | `5.0` | Expected API version in the readiness response |
 | `TOOLSHOP_TIMEOUT` | `10` | Regular API request timeout in seconds |
+| `TOOLSHOP_DB_NAME` | `toolshop` | Dedicated local test database |
+| `TOOLSHOP_DB_PORT` | `3306` | Local MariaDB port |
+| `TOOLSHOP_DB_USER` | `user` | Database username from the local Compose configuration |
+| `TOOLSHOP_DB_PASSWORD` | Local Compose default | Database password (set through the environment when overriding) |
 | `TOOLSHOP_COMPOSE_FILE` | `/Users/agrozniy/practice-software-testing/docker-compose.yml` | Service Compose file for `make db-ready` |
 | `IMAGE` | `toolshop-api-tests:local` | Complete locally built test image |
 | `PYTEST_ARGS` | Empty | Additional pytest arguments |

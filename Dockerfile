@@ -29,5 +29,6 @@ COPY setup.cfg constants.py ./
 COPY tests/ ./tests/
 COPY checkers/ ./checkers/
 COPY schemas/ ./schemas/
+COPY helpers/ ./helpers/
 
 CMD ["pytest"]

@@ -11,7 +11,7 @@ TOOLSHOP_VERSION ?= 5.0
 TOOLSHOP_TIMEOUT ?= 10
 TOOLSHOP_COMPOSE_FILE ?= /Users/agrozniy/practice-software-testing/docker-compose.yml
 
-PYTHON_SOURCES := constants.py tests checkers schemas
+PYTHON_SOURCES := constants.py tests checkers schemas helpers
 CONTAINER := $(DOCKER) run --rm --init
 LOCAL_RUN := VIRTUAL_ENV="$(CURDIR)/.venv" $(POETRY) run
 
@@ -28,7 +28,7 @@ ALLURE_MOUNT := --user "$(shell id -u):$(shell id -g)" \
 ALLURE_PYTEST = sh -c 'status=0; \
 	pytest "$$@" --alluredir=allure_reports/results --clean-alluredir || status=$$?; \
 	cd allure_reports/results && python -m zipfile -c ../results.zip . && exit $$status' sh
-DOCKER_TEST_RUN := $(CONTAINER) --env TOOLSHOP_BASE_URL="$(TOOLSHOP_DOCKER_BASE_URL)" --env TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" --env TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)"
+DOCKER_TEST_RUN := $(CONTAINER) --env TOOLSHOP_BASE_URL="$(TOOLSHOP_DOCKER_BASE_URL)" --env TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" --env TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" --env TOOLSHOP_DB_NAME --env TOOLSHOP_DB_PORT --env TOOLSHOP_DB_USER --env TOOLSHOP_DB_PASSWORD
 LOCAL_TEST_RUN = TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" $(LOCAL_RUN)
 
 .PHONY: help build db-ready test test-local report-dir test-allure test-allure-local \

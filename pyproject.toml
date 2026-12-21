@@ -11,6 +11,10 @@ requests = "2.32.3"
 pytest = "8.3.5"
 allure-pytest = "^2.16.2"
 jsonschema = "4.26.0"
+peewee = "^4.5.3"
+pymysql = "^1.2.4"
+bcrypt = "^5.1.0"
+ulid-py = "^1.1.0"
 
 [tool.poetry.group.dev.dependencies]
 flake8 = "7.3.0"
