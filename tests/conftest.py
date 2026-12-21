@@ -16,20 +16,14 @@ from checkers.errors import CleanupError
 from constants import APP_NAME
 from constants import APP_VERSION
 from constants import BASE_URL
-from constants import DB_HOST
-from constants import DB_NAME
-from constants import DB_PASSWORD
-from constants import DB_PORT
-from constants import DB_TIMEOUT
-from constants import DB_USER
 from constants import ENVIRONMENT
 from constants import HEALTH_ATTEMPTS
 from constants import HEALTH_RETRY_DELAY
 from constants import REQUEST_TIMEOUT
-from helpers.database import DatabaseModel
-from helpers.database import ProductImage
-from helpers.database import User
-from helpers.database import database
+from helpers.database import BaseModel
+from helpers.database import ProductImages
+from helpers.database import Users
+from helpers.database_connection import configure_database
 from tests.client import ApiClient
 from tests.session import ApiSession
 
@@ -87,23 +81,15 @@ def db() -> Iterator[MySQLDatabase]:
     Raises:
         pytest.exit.Exception: The configured API is outside the local environment.
     """
-    if ENVIRONMENT != 'local':
-        pytest.exit('Database fixtures require the dedicated local Toolshop environment', returncode=2)
-    database.init(
-        DB_NAME,
-        host=DB_HOST,
-        port=int(DB_PORT),
-        user=DB_USER,
-        password=DB_PASSWORD,
-        connect_timeout=DB_TIMEOUT,
-        read_timeout=DB_TIMEOUT,
-        write_timeout=DB_TIMEOUT
-    )
+    try:
+        database = configure_database()
+    except ValueError as error:
+        pytest.exit(str(error), returncode=2)
     with database.connection_context():
         yield database
 
 
-def delete_reference_record(model: type[DatabaseModel], record_id: str, created: bool) -> None:
+def delete_reference_record(model: type[BaseModel], record_id: str, created: bool) -> None:
     """Clean up a session-owned database row by its generated identifier.
 
     Args:
@@ -144,7 +130,7 @@ def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
     created = False
     try:
         with db.atomic():
-            User.create(
+            Users.create(
                 id=record_id, first_name='QA', last_name='Admin', email=email, password=password_hash, role='admin'
             )
         created = True
@@ -154,7 +140,7 @@ def admin_token(db: MySQLDatabase, api: ApiClient) -> Iterator[str]:
             raise ValueError('Administrator login did not return a usable bearer token')
         yield token
     finally:
-        delete_reference_record(User, record_id, created)
+        delete_reference_record(Users, record_id, created)
 
 
 @pytest.fixture(scope='session')
@@ -180,8 +166,8 @@ def product_image(db: MySQLDatabase) -> Iterator[dict[str, str]]:
     created = False
     try:
         with db.atomic():
-            ProductImage.create(**image)
+            ProductImages.create(**image)
         created = True
         yield image
     finally:
-        delete_reference_record(ProductImage, record_id, created)
+        delete_reference_record(ProductImages, record_id, created)
