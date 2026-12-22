@@ -17,4 +17,4 @@ class TestGetProducts:
     @allure.story('Return the first product page without query parameters')
     def test_get_products_without_parameters(self, api: ApiClient, expected_products: list[dict[str, Any]]) -> None:
         response = api.get_products()
-        check_get_products_response(response, expected_products, expected_page=1, expected_total=2, expected_per_page=9)
+        check_get_products_response(response, expected_products, expected_page=1, expected_total=2)

@@ -7,6 +7,7 @@ from jsonschema import Draft202012Validator
 from jsonschema import validate
 from requests import Response
 
+from constants import PRODUCTS_PER_PAGE
 from schemas.get_products import GET_PRODUCTS_SCHEMA
 
 
@@ -25,11 +26,7 @@ def check_get_products_schema(body: Any) -> None:
 
 @allure.step('Validate product page values')
 def check_get_products_values(
-    body: dict[str, Any],
-    expected_products: list[dict[str, Any]],
-    expected_page: int,
-    expected_total: int,
-    expected_per_page: int
+    body: dict[str, Any], expected_products: list[dict[str, Any]], expected_page: int, expected_total: int
 ) -> None:
     """
     Args:
@@ -37,18 +34,17 @@ def check_get_products_values(
         expected_products: Expected product representations for this page.
         expected_page: Requested page number.
         expected_total: Total number of matching products.
-        expected_per_page: Expected page size.
 
     Raises:
         AssertionError: Pagination or product values differ from the expectations.
     """
     products = body['data']
     assert body['current_page'] == expected_page
-    assert body['per_page'] == expected_per_page
+    assert body['per_page'] == PRODUCTS_PER_PAGE
     assert body['total'] == expected_total
-    assert body['last_page'] == (expected_total + expected_per_page - 1) // expected_per_page
-    assert body['from'] == (expected_page - 1) * expected_per_page + 1
-    assert body['to'] == min(expected_page * expected_per_page, expected_total)
+    assert body['last_page'] == (expected_total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE
+    assert body['from'] == (expected_page - 1) * PRODUCTS_PER_PAGE + 1
+    assert body['to'] == min(expected_page * PRODUCTS_PER_PAGE, expected_total)
     assert body['to'] - body['from'] + 1 == len(products)
     assert len(products) == len(expected_products)
     expected_by_id = {product['id']: product for product in expected_products}
@@ -66,11 +62,7 @@ def check_get_products_values(
 
 @allure.step('Validate the product catalog response')
 def check_get_products_response(
-    response: Response,
-    expected_products: list[dict[str, Any]],
-    expected_page: int,
-    expected_total: int,
-    expected_per_page: int
+    response: Response, expected_products: list[dict[str, Any]], expected_page: int, expected_total: int
 ) -> None:
     """
     Args:
@@ -78,7 +70,6 @@ def check_get_products_response(
         expected_products: Expected product representations for this page.
         expected_page: Requested page number.
         expected_total: Total number of matching products.
-        expected_per_page: Expected page size.
 
     Raises:
         AssertionError: The media type or response values are incorrect.
@@ -90,4 +81,4 @@ def check_get_products_response(
     assert content_type == 'application/json'
     body = response.json()
     check_get_products_schema(body)
-    check_get_products_values(body, expected_products, expected_page, expected_total, expected_per_page)
+    check_get_products_values(body, expected_products, expected_page, expected_total)

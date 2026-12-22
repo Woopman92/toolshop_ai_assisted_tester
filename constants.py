@@ -13,6 +13,7 @@ APP_NAME = 'Toolshop'
 REQUEST_TIMEOUT = 10.0
 STATUS_PATH = '/status'
 PRODUCTS_PATH = '/products'
+PRODUCTS_PER_PAGE = 9
 BRANDS_PATH = '/brands'
 CATEGORIES_PATH = '/categories'
 DB_HOST = urlsplit(BASE_URL).hostname
