@@ -2,9 +2,12 @@
 
 import math
 import os
+from collections.abc import Callable
 from collections.abc import Iterator
 from secrets import token_urlsafe
 from time import sleep
+from typing import Any
+from uuid import uuid4
 
 import bcrypt
 import pytest
@@ -28,6 +31,7 @@ from helpers.database import SESSION_DATA_TABLES
 from helpers.database import TEST_DATA_TABLES
 from helpers.database import clear_tables
 from helpers.database import configure_database
+from helpers.models import ProductData
 from tests.client import ApiClient
 from tests.session import ApiSession
 
@@ -191,3 +195,87 @@ def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterat
             # Pytest reads this attribute when deciding whether to run the next test.
             request.session.shouldstop = 'Test database cleanup failed'  # noqa
             raise
+
+
+@pytest.fixture
+def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -> Callable[..., list[dict[str, Any]]]:
+    """Provide a factory for creating catalog products through the API.
+
+    Args:
+        api: Guest API client.
+        reference_data: Session-owned reference data.
+
+    Returns:
+        A callable that creates products and returns their expected representations.
+    """
+
+    def create_products(count: int | None = None, *, products: list[ProductData] | None = None) -> list[dict[str, Any]]:
+        """Create a batch of products sharing a new brand, category and reference image.
+
+        Args:
+            count: Number of products with default fields; defaults to one.
+            products: Explicit product data, one instance per product.
+
+        Returns:
+            Expected product representations based on input and assigned IDs.
+
+        Raises:
+            ValueError: Both inputs are provided or count is negative.
+            TypeError: An item is not a ProductData instance.
+        """
+        if count is not None and products is not None:
+            raise ValueError('Specify either count or products')
+        if count is not None and count < 0:
+            raise ValueError('Product count must be nonnegative')
+
+        product_data = products if products is not None else [
+            ProductData() for _ in range(count if count is not None else 1)
+        ]
+        if any(not isinstance(product, ProductData) for product in product_data):
+            raise TypeError('All products must be ProductData instances')
+        if not product_data:
+            return []
+
+        product_image = reference_data['image']
+        marker = f'qa-{uuid4().hex}'
+        brand_data = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
+        brand_response = api.store_brand(brand_data)
+        brand_id = brand_response.json()['id']
+        category_data = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
+        category_response = api.store_category(category_data)
+        category_id = category_response.json()['id']
+
+        expected = []
+        for index, product in enumerate(product_data, start=1):
+            payload = {
+                'name': product.name if product.name is not None else f'Product {marker}-{index}',
+                'description': product.description if product.description is not None else f'Test product {index}',
+                'price': product.price,
+                'stock': product.stock,
+                'co2_rating': product.co2_rating,
+                'is_location_offer': product.is_location_offer,
+                'is_rental': product.is_rental,
+                'brand_id': brand_id,
+                'category_id': category_id,
+                'product_image_id': product_image['id'],
+            }
+            # Sprint 5 currently returns 201 for creation, although OpenAPI lists 200.
+            response = api.store_product(payload, expected_status_code=201)
+            product_id = response.json()['id']
+            expected.append({
+                'id': product_id,
+                'name': payload['name'],
+                'description': payload['description'],
+                'price': payload['price'],
+                'is_location_offer': payload['is_location_offer'],
+                'is_rental': payload['is_rental'],
+                'in_stock': (payload['stock'] or 0) > 0,
+                'co2_rating': payload['co2_rating'],
+                'is_eco_friendly': (payload['co2_rating'] or '').upper() in {'A', 'B'},
+                'brand': {'id': brand_id, 'name': brand_data['name']},
+                'category': {'id': category_id, **category_data},
+                'product_image': product_image.copy(),
+            })
+        return expected
+
+    return create_products

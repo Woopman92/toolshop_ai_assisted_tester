@@ -79,6 +79,29 @@ SPRINT=sprint5 docker compose -f docker-compose.yml -f docker-compose.override.y
   -f ../toolshop_ai_assisted_tester/docker-compose.test.yml up -d
 ```
 
+The frontend is served at `http://localhost:4200` and the backend API at `http://localhost:8091`. Check that the API is reachable before running tests.
+
+```sh
+SPRINT=sprint5 docker compose ps -a
+curl -i http://localhost:8091/status
+```
+
+If the frontend opens but the API connection is refused, inspect the nginx (`web`) container logs.
+
+```sh
+SPRINT=sprint5 docker compose logs --tail=50 web phpmyadmin
+```
+
+If nginx exits with `host not found in upstream "phpmyadmin"` (for example, after phpMyAdmin fails to start with a PHP OPcache error), recreate the web container using the base Compose configuration and the test cache override. The base nginx configuration supports API access without phpMyAdmin.
+
+```sh
+SPRINT=sprint5 docker compose -f docker-compose.yml \
+  -f ../toolshop_ai_assisted_tester/docker-compose.test.yml up -d web
+curl -i http://localhost:8091/status
+```
+
+The status endpoint should return HTTP 200 and JSON containing `version`, `environment` and `app_name`.
+
 Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. Administrator and image data are cleared after the session. Keep the database exclusive to sequential test runs.
 
 ```sh
