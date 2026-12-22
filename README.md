@@ -25,7 +25,7 @@ Toolshop documentation:
 ├── docs/
 │   └── project_context.md      # Toolshop-specific project details
 ├── tests/
-│   ├── client.py              # Endpoint-specific ApiClient methods
+│   ├── client.py              # API endpoint paths and ApiClient methods
 │   ├── session.py             # HTTP session and request authentication
 │   ├── conftest.py            # Shared fixtures, API readiness and database cleanup
 │   └── product/
@@ -37,7 +37,7 @@ Toolshop documentation:
 │   └── get_products.py
 ├── helpers/                   # Shared test helpers
 │   └── database.py            # Database connection and cleanup table lists
-├── constants.py               # API paths and default connection settings
+├── constants.py               # Test configuration and public defaults
 ├── pyproject.toml             # Poetry dependencies and pytest configuration
 ├── poetry.lock                # Locked dependency versions
 ├── setup.cfg                  # isort, yapf and flake8 configuration

@@ -5,12 +5,13 @@ from typing import Any
 
 from requests import Response
 
-from constants import BRANDS_PATH
-from constants import CATEGORIES_PATH
 from constants import HEALTH_TIMEOUT
-from constants import PRODUCTS_PATH
-from constants import STATUS_PATH
 from tests.session import ApiSession
+
+STATUS_PATH = '/status'
+PRODUCTS_PATH = '/products'
+BRANDS_PATH = '/brands'
+CATEGORIES_PATH = '/categories'
 
 
 @dataclass
