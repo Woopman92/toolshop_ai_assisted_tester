@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := help
 
+-include .env
+
 DOCKER ?= docker
 POETRY ?= poetry
 IMAGE ?= toolshop-api-tests:local
@@ -9,9 +11,8 @@ TOOLSHOP_BASE_URL ?= http://localhost:8091
 TOOLSHOP_DOCKER_BASE_URL ?= http://host.docker.internal:8091
 TOOLSHOP_VERSION ?= 5.0
 TOOLSHOP_TIMEOUT ?= 10
-TOOLSHOP_COMPOSE_FILE ?= /Users/agrozniy/practice-software-testing/docker-compose.yml
 
-PYTHON_SOURCES := constants.py tests checkers schemas
+PYTHON_SOURCES := constants.py tests checkers schemas helpers
 CONTAINER := $(DOCKER) run --rm --init
 LOCAL_RUN := VIRTUAL_ENV="$(CURDIR)/.venv" $(POETRY) run
 
@@ -28,7 +29,7 @@ ALLURE_MOUNT := --user "$(shell id -u):$(shell id -g)" \
 ALLURE_PYTEST = sh -c 'status=0; \
 	pytest "$$@" --alluredir=allure_reports/results --clean-alluredir || status=$$?; \
 	cd allure_reports/results && python -m zipfile -c ../results.zip . && exit $$status' sh
-DOCKER_TEST_RUN := $(CONTAINER) --env TOOLSHOP_BASE_URL="$(TOOLSHOP_DOCKER_BASE_URL)" --env TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" --env TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)"
+DOCKER_TEST_RUN := $(CONTAINER) --env TOOLSHOP_BASE_URL="$(TOOLSHOP_DOCKER_BASE_URL)" --env TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" --env TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" --env TOOLSHOP_DB_NAME --env TOOLSHOP_DB_PORT --env TOOLSHOP_DB_USER --env TOOLSHOP_DB_PASSWORD
 LOCAL_TEST_RUN = TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" TOOLSHOP_VERSION="$(TOOLSHOP_VERSION)" TOOLSHOP_TIMEOUT="$(TOOLSHOP_TIMEOUT)" $(LOCAL_RUN)
 
 .PHONY: help build db-ready test test-local report-dir test-allure test-allure-local \
@@ -38,7 +39,7 @@ LOCAL_TEST_RUN = TOOLSHOP_BASE_URL="$(TOOLSHOP_BASE_URL)" TOOLSHOP_VERSION="$(TO
 help:
 	@printf '%s\n' \
 		'make build   Build the test image' \
-		'make db-ready   Check the local Toolshop database and its migration status' \
+		'make db-ready   Check the local Toolshop database, migrations and database cache' \
 		'make test    Build the image and run pytest (PYTEST_ARGS="..." for options)' \
 		'make test-allure        Run container tests and archive Allure results' \
 		'make test-allure-local  Run local tests and archive Allure results' \
@@ -57,9 +58,13 @@ help:
 build:
 	$(DOCKER) build --tag "$(IMAGE)" .
 
-# Check database readiness as part of local stand preparation.
+# Check database readiness and the cache configuration required for test isolation.
 db-ready:
+	@test -n "$(strip $(TOOLSHOP_COMPOSE_FILE))" || { echo 'Set TOOLSHOP_COMPOSE_FILE in .env or pass it on the Make command line.' >&2; exit 1; }
 	$(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan migrate:status --pending=1
+	@cache_config=$$($(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan config:show cache.default --no-ansi) && \
+		printf '%s\n' "$$cache_config" | grep -Eq 'cache\.default[.[:space:]]+database[[:space:]]*$$' \
+		|| { echo 'Toolshop must use CACHE_DRIVER=database; start it with docker-compose.test.yml.' >&2; exit 1; }
 
 # Run the API test suite.
 test: build

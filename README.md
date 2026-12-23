@@ -25,20 +25,25 @@ Toolshop documentation:
 ├── docs/
 │   └── project_context.md      # Toolshop-specific project details
 ├── tests/
-│   ├── client.py              # Endpoint-specific ApiClient methods
+│   ├── client.py              # API endpoint paths and ApiClient methods
 │   ├── session.py             # HTTP session and request authentication
-│   ├── conftest.py            # Shared fixtures and API readiness check
+│   ├── conftest.py            # Shared fixtures, API readiness and database cleanup
 │   └── product/
 │       └── get_products/      # GET /products test modules
 ├── checkers/                  # Response schema and value checks
-│   └── get_products.py
+│   ├── get_products.py
+│   └── errors.py              # Cleanup error type
 ├── schemas/                   # Operation-specific JSON Schema definitions
 │   └── get_products.py
-├── constants.py               # API paths and default connection settings
+├── helpers/                   # Shared test helpers
+│   └── database.py            # Database connection and cleanup table lists
+├── constants.py               # Test configuration and public defaults
 ├── pyproject.toml             # Poetry dependencies and pytest configuration
 ├── poetry.lock                # Locked dependency versions
 ├── setup.cfg                  # isort, yapf and flake8 configuration
 ├── Dockerfile                 # Dependency and complete test images
+├── docker-compose.test.yml    # Toolshop database cache override for local testing
+├── .env.example               # Template for local configuration
 ├── .dockerignore              # Docker build context exclusions
 ├── .gitignore                 # Git exclusions for generated and local files
 ├── Makefile                   # Docker and virtual environment commands
@@ -67,27 +72,52 @@ git clone https://github.com/testsmith-io/practice-software-testing.git
 git clone https://github.com/Woopman92/toolshop_ai_assisted_tester.git
 ```
 
-Start the standard Sprint 5 service from its repository.
+Start the standard Sprint 5 service from its repository with the test cache override. This stores Laravel's API cache in the dedicated MariaDB database, allowing the pytest cleanup to remove cached responses.
 
 ```sh
 cd practice-software-testing
-SPRINT=sprint5 docker compose up -d
+SPRINT=sprint5 docker compose -f docker-compose.yml -f docker-compose.override.yml \
+  -f ../toolshop_ai_assisted_tester/docker-compose.test.yml up -d
 ```
 
-Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and loads seed data. Run it only against a dedicated local test database.
+The frontend is served at `http://localhost:4200` and the backend API at `http://localhost:8091`. Check that the API is reachable before running tests.
 
 ```sh
-SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh --seed
+SPRINT=sprint5 docker compose ps -a
+curl -i http://localhost:8091/status
 ```
 
-Switch to the test repository and check the database migration status before running pytest.
+If the frontend opens but the API connection is refused, inspect the nginx (`web`) container logs.
+
+```sh
+SPRINT=sprint5 docker compose logs --tail=50 web phpmyadmin
+```
+
+If nginx exits with `host not found in upstream "phpmyadmin"` (for example, after phpMyAdmin fails to start with a PHP OPcache error), recreate the web container using the base Compose configuration and the test cache override. The base nginx configuration supports API access without phpMyAdmin.
+
+```sh
+SPRINT=sprint5 docker compose -f docker-compose.yml \
+  -f ../toolshop_ai_assisted_tester/docker-compose.test.yml up -d web
+curl -i http://localhost:8091/status
+```
+
+The status endpoint should return HTTP 200 and JSON containing `version`, `environment` and `app_name`.
+
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. Administrator and image data are cleared after the session. Keep the database exclusive to sequential test runs.
+
+```sh
+SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
+```
+
+Switch to the test repository and create your local configuration from `.env.example`. Set `TOOLSHOP_COMPOSE_FILE` in `.env` to the path of the service's base `docker-compose.yml`, relative to the test repository or absolute. The provided example assumes the repositories are next to each other. Then check the database migration status and cache configuration before running pytest.
 
 ```sh
 cd ../toolshop_ai_assisted_tester
-make db-ready TOOLSHOP_COMPOSE_FILE=../practice-software-testing/docker-compose.yml
+test -f .env || cp .env.example .env
+make db-ready
 ```
 
-Adjust `TOOLSHOP_COMPOSE_FILE` if the service checkout is located elsewhere. The API is available at `http://localhost:8091`. A session-level check of `GET /status` with bounded retries verifies API availability, version and environment before running scenarios.
+Create `.env` only once and keep your local settings in it. Make loads it automatically, and Git ignores it. The API is available at `http://localhost:8091`. A session-level check of `GET /status` with bounded retries verifies API availability, version and environment before running scenarios.
 
 After completing API tests and cleanup, stop the service from its repository.
 
@@ -158,6 +188,8 @@ make test-local PYTEST_ARGS="tests/product/get_products -q"
 make test-local PYTEST_ARGS="-m positive -q"
 ```
 
+Peewee reflects the `users` and `product_images` tables in a session-scoped fixture before they are needed. The models follow the current migrated database schema automatically. Test collection and code quality checks can run without a database connection.
+
 ## 7. Configuration and Reports
 
 | Make variable | Default | Purpose |
@@ -166,7 +198,11 @@ make test-local PYTEST_ARGS="-m positive -q"
 | `TOOLSHOP_DOCKER_BASE_URL` | `http://host.docker.internal:8091` | API address for container tests |
 | `TOOLSHOP_VERSION` | `5.0` | Expected API version in the readiness response |
 | `TOOLSHOP_TIMEOUT` | `10` | Regular API request timeout in seconds |
-| `TOOLSHOP_COMPOSE_FILE` | `/Users/agrozniy/practice-software-testing/docker-compose.yml` | Service Compose file for `make db-ready` |
+| `TOOLSHOP_DB_NAME` | `toolshop` | Dedicated local test database |
+| `TOOLSHOP_DB_PORT` | `3306` | Local MariaDB port |
+| `TOOLSHOP_DB_USER` | `user` | Database username from the local Compose configuration |
+| `TOOLSHOP_DB_PASSWORD` | Local Compose default | Database password (set through the environment when overriding) |
+| `TOOLSHOP_COMPOSE_FILE` | Set in local `.env` | Service Compose file for `make db-ready` |
 | `IMAGE` | `toolshop-api-tests:local` | Complete locally built test image |
 | `PYTEST_ARGS` | Empty | Additional pytest arguments |
 
@@ -175,6 +211,8 @@ Pass overrides on the Make command line when needed.
 ```sh
 make test-local TOOLSHOP_TIMEOUT=15 PYTEST_ARGS="-q"
 ```
+
+`TOOLSHOP_COMPOSE_FILE` can also be supplied through the shell environment when it is absent from `.env`, or on the Make command line to override the local file. For direct pytest runs from an IDE, this variable is only needed by the separate `make db-ready` command. The IDE can load the project's `.env` as environment variables if desired.
 
 The readiness check derives the expected environment from the API URL. It expects `local` for localhost, loopback addresses and `host.docker.internal`.
 
