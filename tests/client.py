@@ -7,11 +7,14 @@ from requests import Response
 
 from constants import HEALTH_TIMEOUT
 from tests.session import ApiSession
+from tests.session import BearerAuth
 
 STATUS_PATH = '/status'
 PRODUCTS_PATH = '/products'
 BRANDS_PATH = '/brands'
 CATEGORIES_PATH = '/categories'
+LOGIN_PATH = '/users/login'
+PRODUCT_SPECS_PATH = '/products/{product_id}/specs'
 
 
 @dataclass
@@ -30,7 +33,8 @@ class ApiClient:
         *,
         timeout: float | None = None,
         params: dict[str, str | int] | None = None,
-        payload: dict[str, Any] | None = None
+        payload: dict[str, Any] | None = None,
+        token: str | None = None
     ) -> Response:
         """Send an API request and validate the HTTP status.
 
@@ -41,6 +45,7 @@ class ApiClient:
             timeout: Optional request timeout override in seconds.
             params: Optional query parameters.
             payload: Optional JSON request body.
+            token: Optional per-request bearer token.
 
         Returns:
             The response with the expected status.
@@ -54,6 +59,7 @@ class ApiClient:
             f'{self.base_url}{path}',
             params=params,
             json=payload,
+            auth=BearerAuth(token) if token is not None else None,
             timeout=self.timeout if timeout is None else timeout,
             allow_redirects=False
         )
@@ -120,3 +126,37 @@ class ApiClient:
             The creation response.
         """
         return self._request('POST', PRODUCTS_PATH, expected_status_code, payload=payload)
+
+    def login(self, credentials: dict[str, str], *, expected_status_code: int = 200) -> Response:
+        """Authenticate a user.
+
+        Args:
+            credentials: User email and password.
+            expected_status_code: Required HTTP status.
+
+        Returns:
+            The login response.
+        """
+        return self._request('POST', LOGIN_PATH, expected_status_code, payload=credentials)
+
+    def store_product_spec(
+        self, product_id: str, payload: dict[str, str], *, token: str, expected_status_code: int = 201
+    ) -> Response:
+        """Add a specification to a product.
+
+        Args:
+            product_id: Product ID.
+            payload: Specification name and value.
+            token: Access token for the authorized user.
+            expected_status_code: Required HTTP status.
+
+        Returns:
+            The specification creation response.
+        """
+        return self._request(
+            'POST',
+            PRODUCT_SPECS_PATH.format(product_id=product_id),
+            expected_status_code,
+            payload=payload,
+            token=token
+        )

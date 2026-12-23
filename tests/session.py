@@ -19,6 +19,30 @@ class _ExplicitAuthOnly(AuthBase):
         return request
 
 
+class BearerAuth(AuthBase):
+    """Apply a bearer token to a single API request."""
+
+    def __init__(self, token: str) -> None:
+        """Store the token for use by Requests.
+
+        Args:
+            token: Access token for the request.
+        """
+        self._token = token
+
+    def __call__(self, request: requests.PreparedRequest) -> requests.PreparedRequest:
+        """Add the authorization header.
+
+        Args:
+            request: Prepared request.
+
+        Returns:
+            The prepared request with bearer authentication.
+        """
+        request.headers['Authorization'] = f'Bearer {self._token}'
+        return request
+
+
 class ApiSession(requests.Session):
     """Keep Requests environment settings for TLS and proxies while ignoring netrc."""
 
