@@ -1,5 +1,6 @@
 """Separate schema and value checks for the product catalog."""
 
+from operator import itemgetter
 from typing import Any
 
 import allure
@@ -26,7 +27,12 @@ def check_get_products_schema(body: Any) -> None:
 
 @allure.step('Validate product page values')
 def check_get_products_values(
-    body: dict[str, Any], expected_products: list[dict[str, Any]], expected_page: int, expected_total: int
+    body: dict[str, Any],
+    expected_products: list[dict[str, Any]],
+    expected_page: int,
+    expected_total: int,
+    *,
+    check_order: bool = False
 ) -> None:
     """
     Args:
@@ -34,35 +40,41 @@ def check_get_products_values(
         expected_products: Expected product representations for this page.
         expected_page: Requested page number.
         expected_total: Total number of matching products.
+        check_order: Whether the product order must match the expected list.
 
     Raises:
         AssertionError: Pagination or product values differ from the expectations.
+        ValueError: The expected products contain duplicate IDs or do not match pagination.
     """
-    products = body['data']
-    assert body['current_page'] == expected_page
-    assert body['per_page'] == PRODUCTS_PER_PAGE
-    assert body['total'] == expected_total
-    assert body['last_page'] == (expected_total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE
-    assert body['from'] == (expected_page - 1) * PRODUCTS_PER_PAGE + 1
-    assert body['to'] == min(expected_page * PRODUCTS_PER_PAGE, expected_total)
-    assert body['to'] - body['from'] + 1 == len(products)
-    assert len(products) == len(expected_products)
-    expected_by_id = {product['id']: product for product in expected_products}
-    actual_by_id = {product['id']: product for product in products}
-    assert len(actual_by_id) == len(products)
-    assert actual_by_id.keys() == expected_by_id.keys()
-    for product_id, expected in expected_by_id.items():
-        actual = actual_by_id[product_id]
-        for field, value in expected.items():
-            actual_value = actual[field]
-            if isinstance(value, dict):
-                actual_value = {key: actual_value[key] for key in value}
-            assert actual_value == value, f'Product {product_id}: unexpected {field}'
+    first = (expected_page - 1) * PRODUCTS_PER_PAGE + 1
+    last = min(expected_page * PRODUCTS_PER_PAGE, expected_total)
+    if len(expected_products) != last - first + 1:
+        raise ValueError('Expected product count does not match pagination')
+    if len({product['id'] for product in expected_products}) != len(expected_products):
+        raise ValueError('Expected products must have unique IDs')
+    expected_body = {
+        'current_page': expected_page,
+        'data': expected_products,
+        'from': first,
+        'last_page': (expected_total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE,
+        'per_page': PRODUCTS_PER_PAGE,
+        'to': last,
+        'total': expected_total,
+    }
+    if not check_order:
+        body = {**body, 'data': sorted(body['data'], key=itemgetter('id'))}
+        expected_body['data'] = sorted(expected_products, key=itemgetter('id'))
+    assert body == expected_body
 
 
 @allure.step('Validate the product catalog response')
 def check_get_products_response(
-    response: Response, expected_products: list[dict[str, Any]], expected_page: int, expected_total: int
+    response: Response,
+    expected_products: list[dict[str, Any]],
+    expected_page: int,
+    expected_total: int,
+    *,
+    check_order: bool = False
 ) -> None:
     """
     Args:
@@ -70,15 +82,17 @@ def check_get_products_response(
         expected_products: Expected product representations for this page.
         expected_page: Requested page number.
         expected_total: Total number of matching products.
+        check_order: Whether the product order must match the expected list.
 
     Raises:
         AssertionError: The media type or response values are incorrect.
         requests.exceptions.JSONDecodeError: The response is not valid JSON.
         jsonschema.exceptions.ValidationError: The response schema does not match.
         jsonschema.exceptions.SchemaError: The response schema is invalid.
+        ValueError: The expected products contain duplicate IDs or do not match pagination.
     """
     content_type = response.headers.get('Content-Type', '').partition(';')[0].strip().lower()
     assert content_type == 'application/json'
     body = response.json()
     check_get_products_schema(body)
-    check_get_products_values(body, expected_products, expected_page, expected_total)
+    check_get_products_values(body, expected_products, expected_page, expected_total, check_order=check_order)
