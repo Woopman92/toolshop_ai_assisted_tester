@@ -1,5 +1,7 @@
 .DEFAULT_GOAL := help
 
+-include .env
+
 DOCKER ?= docker
 POETRY ?= poetry
 IMAGE ?= toolshop-api-tests:local
@@ -9,7 +11,6 @@ TOOLSHOP_BASE_URL ?= http://localhost:8091
 TOOLSHOP_DOCKER_BASE_URL ?= http://host.docker.internal:8091
 TOOLSHOP_VERSION ?= 5.0
 TOOLSHOP_TIMEOUT ?= 10
-TOOLSHOP_COMPOSE_FILE ?= /Users/agrozniy/practice-software-testing/docker-compose.yml
 
 PYTHON_SOURCES := constants.py tests checkers schemas helpers
 CONTAINER := $(DOCKER) run --rm --init
@@ -59,6 +60,7 @@ build:
 
 # Check database readiness and the cache configuration required for test isolation.
 db-ready:
+	@test -n "$(strip $(TOOLSHOP_COMPOSE_FILE))" || { echo 'Set TOOLSHOP_COMPOSE_FILE in .env or pass it on the Make command line.' >&2; exit 1; }
 	$(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan migrate:status --pending=1
 	@cache_config=$$($(DOCKER) compose -f "$(TOOLSHOP_COMPOSE_FILE)" exec -T laravel-api php artisan config:show cache.default --no-ansi) && \
 		printf '%s\n' "$$cache_config" | grep -Eq 'cache\.default[.[:space:]]+database[[:space:]]*$$' \

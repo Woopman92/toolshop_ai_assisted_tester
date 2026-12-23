@@ -43,6 +43,7 @@ Toolshop documentation:
 ├── setup.cfg                  # isort, yapf and flake8 configuration
 ├── Dockerfile                 # Dependency and complete test images
 ├── docker-compose.test.yml    # Toolshop database cache override for local testing
+├── .env.example               # Template for local configuration
 ├── .dockerignore              # Docker build context exclusions
 ├── .gitignore                 # Git exclusions for generated and local files
 ├── Makefile                   # Docker and virtual environment commands
@@ -108,14 +109,15 @@ Wait for MariaDB to be ready, then initialize the dedicated test database. The f
 SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
 ```
 
-Switch to the test repository and check the database migration status and cache configuration before running pytest.
+Switch to the test repository and create your local configuration from `.env.example`. Set `TOOLSHOP_COMPOSE_FILE` in `.env` to the path of the service's base `docker-compose.yml`, relative to the test repository or absolute. The provided example assumes the repositories are next to each other. Then check the database migration status and cache configuration before running pytest.
 
 ```sh
 cd ../toolshop_ai_assisted_tester
-make db-ready TOOLSHOP_COMPOSE_FILE=../practice-software-testing/docker-compose.yml
+test -f .env || cp .env.example .env
+make db-ready
 ```
 
-Adjust `TOOLSHOP_COMPOSE_FILE` if the service checkout is located elsewhere. The API is available at `http://localhost:8091`. A session-level check of `GET /status` with bounded retries verifies API availability, version and environment before running scenarios.
+Create `.env` only once and keep your local settings in it. Make loads it automatically, and Git ignores it. The API is available at `http://localhost:8091`. A session-level check of `GET /status` with bounded retries verifies API availability, version and environment before running scenarios.
 
 After completing API tests and cleanup, stop the service from its repository.
 
@@ -200,7 +202,7 @@ Peewee reflects the `users` and `product_images` tables in a session-scoped fixt
 | `TOOLSHOP_DB_PORT` | `3306` | Local MariaDB port |
 | `TOOLSHOP_DB_USER` | `user` | Database username from the local Compose configuration |
 | `TOOLSHOP_DB_PASSWORD` | Local Compose default | Database password (set through the environment when overriding) |
-| `TOOLSHOP_COMPOSE_FILE` | `/Users/agrozniy/practice-software-testing/docker-compose.yml` | Service Compose file for `make db-ready` |
+| `TOOLSHOP_COMPOSE_FILE` | Set in local `.env` | Service Compose file for `make db-ready` |
 | `IMAGE` | `toolshop-api-tests:local` | Complete locally built test image |
 | `PYTEST_ARGS` | Empty | Additional pytest arguments |
 
@@ -209,6 +211,8 @@ Pass overrides on the Make command line when needed.
 ```sh
 make test-local TOOLSHOP_TIMEOUT=15 PYTEST_ARGS="-q"
 ```
+
+`TOOLSHOP_COMPOSE_FILE` can also be supplied through the shell environment when it is absent from `.env`, or on the Make command line to override the local file. For direct pytest runs from an IDE, this variable is only needed by the separate `make db-ready` command. The IDE can load the project's `.env` as environment variables if desired.
 
 The readiness check derives the expected environment from the API URL. It expects `local` for localhost, loopback addresses and `host.docker.internal`.
 
