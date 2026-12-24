@@ -106,7 +106,7 @@ class TestGetProductsSorting:
             ]
         )
         expected = [products[index] for index in order]
-        response = api.get_products(sort=sort, by_brand=products[0]['brand']['id'])
+        response = api.get_products(sort=sort)
         check_get_products_response(response, expected, 1, 3, check_order=True)
 
 
@@ -118,7 +118,7 @@ class TestGetProductsFilters:
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
         products = product_factory(products=[ProductData(price=price) for price in [30.01, 20, 9.99, 30, 10]])
-        response = api.get_products(between='price,10,30', by_brand=products[0]['brand']['id'], sort='price,asc')
+        response = api.get_products(between='price,10,30', sort='price,asc')
         check_get_products_response(response, [products[4], products[1], products[3]], 1, 3, check_order=True)
 
     @allure.story('Filter by brand, category or their intersection')
@@ -200,7 +200,7 @@ class TestGetProductsFilters:
         parent = category_factory()
         categories = [parent, category_factory(parent_id=parent['id']), category_factory()]
         products = [product_factory(brand=brand, category=category)[0] for category in categories]
-        response = api.get_products(by_brand=brand['id'], by_category_slug=categories[category_index]['slug'])
+        response = api.get_products(by_category_slug=categories[category_index]['slug'])
         # The documentation does not specify inclusion of the parent and its direct children.
         check_get_products_response(response, [products[index] for index in order], 1, len(order))
 
@@ -210,7 +210,7 @@ class TestGetProductsFilters:
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], rental: bool, index: int
     ) -> None:
         products = product_factory(products=[ProductData(), ProductData(is_rental=True)])
-        response = api.get_products(by_brand=products[0]['brand']['id'], is_rental=rental)
+        response = api.get_products(is_rental=rental)
         check_get_products_response(response, [products[index]], 1, 1)
 
     @allure.story('Exclude rental products when the rental filter is omitted')
@@ -228,7 +228,7 @@ class TestGetProductsFilters:
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
         products = product_factory(products=[ProductData(co2_rating=rating) for rating in ['A', 'B', 'C']])
-        response = api.get_products(by_brand=products[0]['brand']['id'], eco_friendly=True)
+        response = api.get_products(eco_friendly=True)
         check_get_products_response(response, products[:2], 1, 2)
 
     @allure.story('Return products with all CO2 ratings when the eco filter is inactive')
@@ -238,7 +238,7 @@ class TestGetProductsFilters:
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], eco_friendly: bool | None
     ) -> None:
         products = product_factory(products=[ProductData(co2_rating=rating) for rating in ['A', 'B', 'C']])
-        response = api.get_products(by_brand=products[0]['brand']['id'], eco_friendly=eco_friendly)
+        response = api.get_products(eco_friendly=eco_friendly)
         # The documentation does not define the semantics of false or omitted eco_friendly.
         check_get_products_response(response, products, 1, 3)
 
@@ -254,7 +254,7 @@ class TestGetProductsFilters:
                 ProductData(name=f'{marker} Saw', description=f'{marker} Includes a hammer')
             ]
         )
-        response = api.get_products(by_brand=products[0]['brand']['id'], q='hammer')
+        response = api.get_products(q='hammer')
         check_get_products_response(response, products[:2], 1, 2)
 
     @allure.story('Apply brand, category and price filters before sorting and pagination')
@@ -299,7 +299,7 @@ class TestGetProductsSpecifications:
         for product, material in zip(products, ['Steel', 'Steel', 'Wood']):
             specification_factory(product, 'Material', material)
         specification_factory(products[3], 'Finish', 'Steel')
-        response = api.get_products(by_brand=products[0]['brand']['id'], by_spec='Material:Steel')
+        response = api.get_products(by_spec='Material:Steel')
         check_get_products_response(response, products[:2], 1, 2)
 
     @allure.story('Select products by multiple specification values and names')
@@ -322,7 +322,7 @@ class TestGetProductsSpecifications:
                                                ('Aluminum', 'Red')]):
             specification_factory(product, 'Material', material)
             specification_factory(product, 'Color', color)
-        response = api.get_products(by_brand=products[0]['brand']['id'], by_spec=spec)
+        response = api.get_products(by_spec=spec)
         # The contract does not define the pipe-separated OR and comma-separated AND semantics.
         check_get_products_response(response, [products[index] for index in order], 1, len(order))
 
