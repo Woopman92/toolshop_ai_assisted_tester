@@ -198,23 +198,91 @@ def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterat
 
 
 @pytest.fixture
-def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -> Callable[..., list[dict[str, Any]]]:
+def brand_factory(api: ApiClient) -> Callable[[], dict[str, str]]:
+    """Provide a factory for test-owned brands.
+
+    Args:
+        api: Guest API client.
+
+    Returns:
+        A callable returning the expected nested brand representation.
+    """
+
+    def create_brand() -> dict[str, str]:
+        """Create a unique brand and return its expected catalog fields.
+
+        Returns:
+            Brand ID and name.
+        """
+        marker = uuid4().hex
+        payload = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
+        response = api.store_brand(payload)
+        return {'id': response.json()['id'], 'name': payload['name']}
+
+    return create_brand
+
+
+@pytest.fixture
+def category_factory(api: ApiClient) -> Callable[..., dict[str, str]]:
+    """Provide a factory for test-owned categories.
+
+    Args:
+        api: Guest API client.
+
+    Returns:
+        A callable returning the expected nested category representation.
+    """
+
+    def create_category(*, parent_id: str | None = None) -> dict[str, str]:
+        """Create a unique category, optionally below an existing parent.
+
+        Args:
+            parent_id: Existing parent category ID, if any.
+
+        Returns:
+            Category ID, name and slug.
+        """
+        marker = uuid4().hex
+        payload = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
+        response = api.store_category({**payload, 'parent_id': parent_id})
+        return {'id': response.json()['id'], **payload}
+
+    return create_category
+
+
+@pytest.fixture
+def product_factory(
+    api: ApiClient,
+    reference_data: dict[str, dict[str, str]],
+    brand_factory: Callable[[], dict[str, str]],
+    category_factory: Callable[..., dict[str, str]],
+) -> Callable[..., list[dict[str, Any]]]:
     """Provide a factory for creating catalog products through the API.
 
     Args:
         api: Guest API client.
         reference_data: Session-owned reference data.
+        brand_factory: Factory for catalog brands.
+        category_factory: Factory for catalog categories.
 
     Returns:
         A callable that creates products and returns their expected representations.
     """
 
-    def create_products(count: int | None = None, *, products: list[ProductData] | None = None) -> list[dict[str, Any]]:
-        """Create a batch of products sharing a new brand, category and reference image.
+    def create_products(
+        count: int | None = None,
+        *,
+        products: list[ProductData] | None = None,
+        brand: dict[str, str] | None = None,
+        category: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Create a batch of products sharing a brand, category and reference image.
 
         Args:
             count: Number of products with default fields; defaults to one.
             products: Explicit product data, one instance per product.
+            brand: Existing brand representation; creates one if omitted.
+            category: Existing category representation; creates one if omitted.
 
         Returns:
             Expected product representations based on input and assigned IDs.
@@ -238,25 +306,22 @@ def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -
 
         product_image = reference_data['image']
         marker = f'qa-{uuid4().hex}'
-        brand_data = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
-        brand_response = api.store_brand(brand_data)
-        brand_id = brand_response.json()['id']
-        category_data = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
-        category_response = api.store_category(category_data)
-        category_id = category_response.json()['id']
+        brand = brand_factory() if brand is None else brand
+        category = category_factory() if category is None else category
 
         expected = []
         for index, product in enumerate(product_data, start=1):
             payload = {
                 'name': product.name if product.name is not None else f'Product {marker}-{index}',
-                'description': product.description if product.description is not None else f'Test product {index}',
+                'description':
+                    product.description if product.description is not None else f'Test product {marker}-{index}',
                 'price': product.price,
                 'stock': product.stock,
                 'co2_rating': product.co2_rating,
                 'is_location_offer': product.is_location_offer,
                 'is_rental': product.is_rental,
-                'brand_id': brand_id,
-                'category_id': category_id,
+                'brand_id': brand['id'],
+                'category_id': category['id'],
                 'product_image_id': product_image['id'],
             }
             # Sprint 5 currently returns 201 for creation, although OpenAPI lists 200.
@@ -272,8 +337,8 @@ def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -
                 'in_stock': (payload['stock'] or 0) > 0,
                 'co2_rating': payload['co2_rating'],
                 'is_eco_friendly': (payload['co2_rating'] or '').upper() in {'A', 'B'},
-                'brand': {'id': brand_id, 'name': brand_data['name']},
-                'category': {'id': category_id, **category_data},
+                'brand': brand.copy(),
+                'category': category.copy(),
                 'product_image': product_image.copy(),
             })
         return expected
