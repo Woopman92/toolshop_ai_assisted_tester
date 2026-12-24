@@ -37,20 +37,23 @@ class TestGetProducts:
 class TestGetProductsPagination:
 
     @allure.story('Return complete and partial pages in the requested order')
-    @pytest.mark.parametrize('count', [9, 10, 18], ids=['one-full-page', 'partial-second-page', 'two-full-pages'])
+    @pytest.mark.parametrize(
+        'count, page', [(9, 1), (10, 1), (10, 2), (18, 1), (18, 2)],
+        ids=[
+            '9-products-page-1', '10-products-page-1', '10-products-page-2', '18-products-page-1', '18-products-page-2'
+        ]
+    )
     def test_get_products_pagination(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], count: int
+        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], count: int, page: int
     ) -> None:
         marker = uuid4().hex
         products = product_factory(
             products=[ProductData(name=f'Product {marker}-{index:02}') for index in range(count, 0, -1)]
         )
-        expected = sorted(products, key=itemgetter('name'))
-        for page, start in enumerate(range(0, count, PRODUCTS_PER_PAGE), start=1):
-            response = api.get_products(params={'sort': 'name,asc', 'page': page})
-            check_get_products_response(
-                response, expected[start:start + PRODUCTS_PER_PAGE], page, count, check_order=True
-            )
+        start = (page - 1) * PRODUCTS_PER_PAGE
+        expected = sorted(products, key=itemgetter('name'))[start:start + PRODUCTS_PER_PAGE]
+        response = api.get_products(params={'sort': 'name,asc', 'page': page})
+        check_get_products_response(response, expected, page, count, check_order=True)
 
     @allure.story('Default to the first sorted page when page is omitted')
     def test_get_products_without_page_parameter(
