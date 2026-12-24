@@ -1,7 +1,6 @@
 """Positive scenarios for retrieving the product catalog."""
 
 from collections.abc import Callable
-from operator import itemgetter
 from typing import Any
 from uuid import uuid4
 
@@ -44,26 +43,25 @@ class TestGetProductsPagination:
         ]
     )
     def test_get_products_pagination(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], count: int, page: int
+        self, api: ApiClient, numbered_products: Callable[[int], list[dict[str, Any]]], count: int, page: int
     ) -> None:
-        marker = uuid4().hex
-        products = product_factory(
-            products=[ProductData(name=f'Product {marker}-{index:02}') for index in range(count, 0, -1)]
-        )
+        products = numbered_products(count)
         start = (page - 1) * PRODUCTS_PER_PAGE
-        expected = sorted(products, key=itemgetter('name'))[start:start + PRODUCTS_PER_PAGE]
-        response = api.get_products(params={'sort': 'name,asc', 'page': page})
-        check_get_products_response(response, expected, page, count, check_order=True)
+        end = start + PRODUCTS_PER_PAGE
+        ascending_page = products[start:end]
+        descending_page = products[::-1][start:end]
+
+        ascending_response = api.get_products(params={'sort': 'name,asc', 'page': page})
+        descending_response = api.get_products(params={'sort': 'name,desc', 'page': page})
+
+        check_get_products_response(ascending_response, ascending_page, page, count, check_order=True)
+        check_get_products_response(descending_response, descending_page, page, count, check_order=True)
 
     @allure.story('Default to the first sorted page when page is omitted')
     def test_get_products_without_page_parameter(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
+        self, api: ApiClient, numbered_products: Callable[[int], list[dict[str, Any]]]
     ) -> None:
-        marker = uuid4().hex
-        products = product_factory(
-            products=[ProductData(name=f'Product {marker}-{index:02}') for index in range(10, 0, -1)]
-        )
-        expected = sorted(products, key=itemgetter('name'))[:PRODUCTS_PER_PAGE]
+        expected = numbered_products(10)[:PRODUCTS_PER_PAGE]
         response = api.get_products(params={'sort': 'name,asc'})
         check_get_products_response(response, expected, 1, 10, check_order=True)
 
