@@ -38,7 +38,7 @@ TEST_DATA_TABLES = (
     'downloads',
     'cache',
 )
-SESSION_DATA_TABLES = ('users', 'product_images')
+SESSION_DATA_TABLES = ('product_images', )
 
 
 def configure_database() -> MySQLDatabase:

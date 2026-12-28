@@ -103,7 +103,7 @@ curl -i http://localhost:8091/status
 
 The status endpoint should return HTTP 200 and JSON containing `version`, `environment` and `app_name`.
 
-Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. Administrator and image data are cleared after the session. Keep the database exclusive to sequential test runs.
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The GET /products fixtures insert image metadata and catalog data with Peewee before querying the API. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. The shared image is cleared after the session. Keep the database exclusive to sequential test runs.
 
 ```sh
 SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
@@ -188,7 +188,7 @@ make test-local PYTEST_ARGS="tests/product/get_products -q"
 make test-local PYTEST_ARGS="-m positive -q"
 ```
 
-Peewee reflects the `users` and `product_images` tables in a session-scoped fixture before they are needed. The models follow the current migrated database schema automatically. Test collection and code quality checks can run without a database connection.
+Peewee reflects the `product_images`, `brands`, `categories`, `products` and `product_specs` tables in a session-scoped fixture before they are needed. The models follow the current migrated database schema automatically. Test collection and code quality checks can run without a database connection.
 
 ## 7. Configuration and Reports
 

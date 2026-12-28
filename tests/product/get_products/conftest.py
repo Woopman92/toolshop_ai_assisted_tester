@@ -6,29 +6,22 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import ulid
 from peewee import Model
 
 from helpers.models import ProductData
-from tests.client import ApiClient
 
 
 @pytest.fixture
-def specification_factory(api: ApiClient, db_models: dict[str, type[Model]],
-                          reference_data: dict[str, dict[str, str]]) -> Callable[[dict[str, Any], str, str], None]:
-    """Provide a factory for attaching specifications through the authenticated API.
+def specification_factory(db_models: dict[str, type[Model]]) -> Callable[[dict[str, Any], str, str], None]:
+    """Provide a factory for attaching product specifications with Peewee.
 
     Args:
-        api: API client with guest defaults.
         db_models: Reflected catalog models.
-        reference_data: Session-owned administrator credentials.
 
     Returns:
         A callable adding a specification to a product.
     """
-    login_response = api.login(reference_data['admin'])
-    token = login_response.json()['access_token']
-    specs = db_models['product_specs']
-    expected: list[tuple[str, str, str]] = []
 
     def create_specification(product: dict[str, Any], name: str, value: str) -> None:
         """Attach a specification to a previously created product.
@@ -37,15 +30,10 @@ def specification_factory(api: ApiClient, db_models: dict[str, type[Model]],
             product: Expected representation of an owned product.
             name: Specification name.
             value: Specification value.
-
-        Raises:
-            ValueError: The saved specifications do not match the filter setup.
         """
-        api.store_product_spec(product['id'], {'spec_name': name, 'spec_value': value}, token=token)
-        expected.append((product['id'], name, value))
-        saved = specs.select(specs.product, specs.spec_name, specs.spec_value).tuples()
-        if sorted(saved) != sorted(expected):
-            raise ValueError(f"Catalog setup: incorrect specifications after adding {name} to {product['id']}")
+        db_models['product_specs'].create(
+            id=str(ulid.new()), product_id=product['id'], spec_name=name, spec_value=value
+        )
 
     return create_specification
 
@@ -55,7 +43,7 @@ def numbered_products(product_factory: Callable[..., list[dict[str, Any]]]) -> C
     """Provide numbered catalog products for name sorting checks.
 
     Args:
-        product_factory: API factory for creating a batch of products.
+        product_factory: Peewee factory for creating a batch of products.
 
     Returns:
         A callable returning expected products in ascending name order.
@@ -89,7 +77,7 @@ def rated_products(product_factory: Callable[..., list[dict[str, Any]]]) -> list
     """Create products spanning the eco-friendly and other ratings.
 
     Args:
-        product_factory: API factory for creating a batch of products.
+        product_factory: Peewee factory for creating a batch of products.
 
     Returns:
         Saved products in A, B, C order.
@@ -109,7 +97,7 @@ def sortable_products(product_factory: Callable[..., list[dict[str, Any]]]) -> l
     """Create products with distinct name and numeric price orders.
 
     Args:
-        product_factory: API factory for creating products.
+        product_factory: Peewee factory for creating products.
 
     Returns:
         Saved products in Bravo, Alpha, Charlie order.
@@ -136,7 +124,7 @@ def price_range_products(product_factory: Callable[..., list[dict[str, Any]]]) -
     """Prepare products inside, outside and at both ends of the price range.
 
     Args:
-        product_factory: API factory for creating products.
+        product_factory: Peewee factory for creating products.
 
     Returns:
         Saved products in creation order.
@@ -156,7 +144,7 @@ def search_products(product_factory: Callable[..., list[dict[str, Any]]]) -> lis
     """Prepare name matches and a description-only match for hammer.
 
     Args:
-        product_factory: API factory for creating products.
+        product_factory: Peewee factory for creating products.
 
     Returns:
         Saved products with the two name matches first.
@@ -192,9 +180,9 @@ def combined_filter_products(
     """Prepare a catalog with exclusions for each combined filter.
 
     Args:
-        product_factory: API factory for creating products.
-        brand_factory: API factory for creating brands.
-        category_factory: API factory for creating categories.
+        product_factory: Peewee factory for creating products.
+        brand_factory: Peewee factory for creating brands.
+        category_factory: Peewee factory for creating categories.
 
     Returns:
         The primary brand and category batch in creation order, including out-of-range prices.
@@ -221,7 +209,7 @@ def empty_filter_result(product_factory: Callable[..., list[dict[str, Any]]]) ->
     """Prepare a nonempty catalog excluded by the name and price queries.
 
     Args:
-        product_factory: API factory for creating products.
+        product_factory: Peewee factory for creating products.
 
     Returns:
         The empty list expected for both queries.

@@ -4,12 +4,10 @@ import math
 import os
 from collections.abc import Callable
 from collections.abc import Iterator
-from secrets import token_urlsafe
 from time import sleep
 from typing import Any
 from uuid import uuid4
 
-import bcrypt
 import pytest
 import ulid
 from peewee import SQL
@@ -99,7 +97,7 @@ def db(service_available: None) -> Iterator[MySQLDatabase]:
         pytest.exit(str(error), returncode=2)
     with database.connection_context():
         # Bulk cleanup is authorized only for a fresh, dedicated test store.
-        for name in (*TEST_DATA_TABLES, *SESSION_DATA_TABLES):
+        for name in (*TEST_DATA_TABLES, *SESSION_DATA_TABLES, 'users'):
             if name == 'cache':
                 continue
             table = Table(name).bind(database)
@@ -124,7 +122,7 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
     Raises:
         RuntimeError: A required table is missing from the migrated schema.
     """
-    tables = ['users', 'product_images', 'brands', 'categories', 'products', 'product_specs']
+    tables = ['product_images', 'brands', 'categories', 'products', 'product_specs']
     models = Introspector.from_database(db).generate_models(table_names=tables)
     missing = set(tables) - models.keys()
     if missing:
@@ -133,20 +131,16 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
 
 
 @pytest.fixture(scope='session', autouse=True)
-def reference_data(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[dict[str, dict[str, str]]]:
-    """Create the administrator and image shared by the local test session.
+def product_image_id(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[str]:
+    """Create the image shared by the local test session.
 
     Args:
         db: Connected local database.
         db_models: Reflected reference table models.
 
     Yields:
-        Administrator credentials and image metadata for API scenarios.
+        The ID of the session-owned product image.
     """
-    admin_id = str(ulid.new())
-    admin = {'email': f'qa-{admin_id.lower()}@example.invalid', 'password': token_urlsafe(24)}
-    # Laravel uses the PHP-compatible $2y$ bcrypt prefix.
-    password_hash = bcrypt.hashpw(admin['password'].encode(), bcrypt.gensalt()).decode().replace('$2b$', '$2y$', 1)
     image_id = str(ulid.new())
     image = {
         'id': image_id,
@@ -158,17 +152,8 @@ def reference_data(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iter
         'title': 'QA product image',
     }
     try:
-        with db.atomic():
-            db_models['users'].create(
-                id=admin_id,
-                first_name='QA',
-                last_name='Admin',
-                email=admin['email'],
-                password=password_hash,
-                role='admin'
-            )
-            db_models['product_images'].create(**image)
-        yield {'admin': admin, 'image': image}
+        db_models['product_images'].create(**image)
+        yield image_id
     finally:
         clear_tables(db, SESSION_DATA_TABLES)
 
@@ -199,53 +184,39 @@ def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterat
 
 
 @pytest.fixture
-def brand_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Callable[[], dict[str, str]]:
+def brand_factory(db_models: dict[str, type[Model]]) -> Callable[[], dict[str, str]]:
     """Provide a factory for test-owned brands.
 
     Args:
-        api: Guest API client.
         db_models: Reflected catalog models.
 
     Returns:
         A callable returning the expected nested brand representation.
     """
 
-    created_ids: set[str] = set()
-
     def create_brand() -> dict[str, str]:
         """Create a unique brand and return its expected catalog fields.
 
         Returns:
             Brand ID and name.
-
-        Raises:
-            ValueError: The saved brand ID was already used in the test.
         """
         marker = uuid4().hex
-        payload = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
-        response = api.store_brand(payload)
-        row = db_models['brands'].get_by_id(response.json()['id'])
-        if row.id in created_ids:
-            raise ValueError(f'Catalog setup: duplicate brand ID {row.id}')
-        created_ids.add(row.id)
+        row = db_models['brands'].create(id=str(ulid.new()), name=f'Brand {marker}', slug=f'brand-{marker}')
         return {'id': row.id, 'name': row.name}
 
     return create_brand
 
 
 @pytest.fixture
-def category_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Callable[..., dict[str, str]]:
+def category_factory(db_models: dict[str, type[Model]]) -> Callable[..., dict[str, str]]:
     """Provide a factory for test-owned categories.
 
     Args:
-        api: Guest API client.
         db_models: Reflected catalog models.
 
     Returns:
         A callable returning the expected nested category representation.
     """
-
-    created_ids: set[str] = set()
 
     def create_category(*, parent_id: str | None = None) -> dict[str, str]:
         """Create a unique category, optionally below an existing parent.
@@ -255,19 +226,11 @@ def category_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Calla
 
         Returns:
             Category ID, name and slug.
-
-        Raises:
-            ValueError: The saved category ID was already used or the parent is incorrect.
         """
         marker = uuid4().hex
-        payload = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
-        response = api.store_category({**payload, 'parent_id': parent_id})
-        row = db_models['categories'].get_by_id(response.json()['id'])
-        if row.id in created_ids:
-            raise ValueError(f'Catalog setup: duplicate category ID {row.id}')
-        created_ids.add(row.id)
-        if row.parent_id != parent_id:
-            raise ValueError(f'Catalog setup: wrong parent for category {row.id}')
+        row = db_models['categories'].create(
+            id=str(ulid.new()), name=f'Category {marker}', slug=f'category-{marker}', parent_id=parent_id
+        )
         return {'id': row.id, 'name': row.name, 'slug': row.slug}
 
     return create_category
@@ -275,18 +238,16 @@ def category_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Calla
 
 @pytest.fixture
 def product_factory(
-    api: ApiClient,
     db_models: dict[str, type[Model]],
-    reference_data: dict[str, dict[str, str]],
+    product_image_id: str,
     brand_factory: Callable[[], dict[str, str]],
     category_factory: Callable[..., dict[str, str]],
 ) -> Callable[..., list[dict[str, Any]]]:
-    """Provide a factory for creating catalog products through the API.
+    """Provide a factory for inserting catalog products with Peewee.
 
     Args:
-        api: Guest API client.
         db_models: Reflected catalog models.
-        reference_data: Session-owned reference data.
+        product_image_id: Session-owned image ID.
         brand_factory: Factory for catalog brands.
         category_factory: Factory for catalog categories.
 
@@ -329,14 +290,14 @@ def product_factory(
         if not product_data:
             return []
 
-        product_image = reference_data['image']
         marker = f'qa-{uuid4().hex}'
         brand = brand_factory() if brand is None else brand
         category = category_factory() if category is None else category
 
-        product_ids = []
+        rows = []
         for index, product in enumerate(product_data, start=1):
-            payload = {
+            rows.append({
+                'id': str(ulid.new()),
                 'name': product.name if product.name is not None else f'Product {marker}-{index}',
                 'description':
                     product.description if product.description is not None else f'Test product {marker}-{index}',
@@ -347,13 +308,10 @@ def product_factory(
                 'is_rental': product.is_rental,
                 'brand_id': brand['id'],
                 'category_id': category['id'],
-                'product_image_id': product_image['id'],
-            }
-            # Sprint 5 currently returns 201 for creation, although OpenAPI lists 200.
-            response = api.store_product(payload, expected_status_code=201)
-            product_ids.append(response.json()['id'])
-
-        expected = load_catalog_products(db_models, product_ids)
+                'product_image_id': product_image_id,
+            })
+        db_models['products'].insert_many(rows).execute()
+        expected = load_catalog_products(db_models, [row['id'] for row in rows])
         for requested, saved in zip(product_data, expected, strict=True):
             if saved['brand']['id'] != brand['id'] or saved['category']['id'] != category['id']:
                 raise ValueError(f"Catalog setup: incorrect brand or category for product {saved['id']}")
