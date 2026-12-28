@@ -19,17 +19,19 @@ pytestmark = [allure.epic('GET /products - positive'), pytest.mark.positive]
 @allure.feature('Product catalog')
 class TestGetProducts:
 
-    @allure.story('Return the first product page without query parameters')
+    @allure.story('Return both products and compute guest stock and eco flags without query parameters')
+    @pytest.mark.current_behavior
     def test_get_products_without_parameters(
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
         expected_products = product_factory(
             products=[
-                ProductData(price=10.0, stock=5, co2_rating='A', is_location_offer=True),
+                ProductData(price=10.0, stock=1, co2_rating='A', is_location_offer=True),
                 ProductData(price=25.0, stock=0, co2_rating='C', is_location_offer=False),
             ]
         )
         response = api.get_products()
+        # The contract does not define the stock threshold or the ratings that set the eco flag.
         check_get_products_response(response, expected_products, expected_page=1, expected_total=2)
 
 
@@ -74,6 +76,14 @@ class TestGetProductsPagination:
         response = api.get_products()
         check_get_products_response(response, products, 1, 10, allow_page_subset=True)
 
+    @allure.story('Return any one catalog product on the unsorted second page')
+    def test_get_products_unsorted_second_page(
+        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
+    ) -> None:
+        products = product_factory(10)
+        response = api.get_products(page=2)
+        check_get_products_response(response, products, 2, 10, allow_page_subset=True)
+
     @allure.story('Return an empty page beyond the last page')
     @pytest.mark.current_behavior
     def test_get_products_page_beyond_last(
@@ -100,9 +110,9 @@ class TestGetProductsSorting:
         marker = uuid4().hex
         products = product_factory(
             products=[
-                ProductData(name=f'{marker} Bravo', price=10),
-                ProductData(name=f'{marker} Alpha', price=30),
-                ProductData(name=f'{marker} Charlie', price=20)
+                ProductData(name=f'{marker} Bravo', price=9.99),
+                ProductData(name=f'{marker} Alpha', price=20.90),
+                ProductData(name=f'{marker} Charlie', price=20.10)
             ]
         )
         expected = [products[index] for index in order]
@@ -113,13 +123,18 @@ class TestGetProductsSorting:
 @allure.feature('Catalog filtering')
 class TestGetProductsFilters:
 
-    @allure.story('Include both price boundaries')
+    @allure.story('Include both price boundaries with and without sorting')
+    @pytest.mark.current_behavior
     def test_get_products_price_range(
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
         products = product_factory(products=[ProductData(price=price) for price in [30.01, 20, 9.99, 30, 10]])
-        response = api.get_products(between='price,10,30', sort='price,asc')
-        check_get_products_response(response, [products[4], products[1], products[3]], 1, 3, check_order=True)
+        expected = [products[4], products[1], products[3]]
+        unsorted_response = api.get_products(between='price,10,30')
+        sorted_response = api.get_products(between='price,10,30', sort='price,asc')
+        # The contract does not specify whether both price boundaries are inclusive.
+        check_get_products_response(unsorted_response, expected, 1, 3)
+        check_get_products_response(sorted_response, expected, 1, 3, check_order=True)
 
     @allure.story('Filter by brand, category or their intersection')
     @pytest.mark.parametrize(
@@ -152,7 +167,12 @@ class TestGetProductsFilters:
 
     @allure.story('Filter by multiple brands and categories')
     @pytest.mark.parametrize(
-        'filters, order', [('brand', [0, 1, 2]), ('category', [0, 2, 3]), ('both', [0, 2])],
+        'filters, order',
+        [
+            pytest.param('brand', [0, 1, 2, 3], marks=pytest.mark.current_behavior),
+            ('category', [0, 1, 3, 4]),
+            pytest.param('both', [0, 1, 3], marks=pytest.mark.current_behavior),
+        ],
         ids=['brands', 'categories', 'combined']
     )
     def test_get_products_multiple_brands_and_categories(
@@ -166,14 +186,10 @@ class TestGetProductsFilters:
     ) -> None:
         brand_a, brand_b, brand_c = [brand_factory() for _ in range(3)]
         category_x, category_y, category_z = [category_factory() for _ in range(3)]
-        products = [
-            product_factory(brand=brand, category=category)[0]
-            for brand, category in [(brand_a,
-                                     category_x), (brand_a,
-                                                   category_z), (brand_b,
-                                                                 category_y), (brand_c,
-                                                                               category_x), (brand_c, category_z)]
-        ]
+        combinations = [(brand_a, category_x), (brand_a, category_y), (brand_a, category_z), (brand_b, category_y),
+                        (brand_c, category_x), (brand_c, category_z)]
+        products = [product_factory(brand=brand, category=category)[0] for brand, category in combinations]
+        # The contract does not define the comma-separated format for multiple brand IDs.
         brands = ','.join([brand_a['id'], brand_b['id']])
         categories = ','.join([category_x['id'], category_y['id']])
         queries = {
@@ -224,10 +240,12 @@ class TestGetProductsFilters:
         check_get_products_response(response, [products[0]], 1, 1)
 
     @allure.story('Select environmentally friendly products')
+    @pytest.mark.current_behavior
     def test_get_products_eco_friendly_filter(
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
         products = product_factory(products=[ProductData(co2_rating=rating) for rating in ['A', 'B', 'C']])
+        # The contract does not specify that the eco filter selects ratings A and B.
         response = api.get_products(eco_friendly=True)
         check_get_products_response(response, products[:2], 1, 2)
 
@@ -243,6 +261,7 @@ class TestGetProductsFilters:
         check_get_products_response(response, products, 1, 3)
 
     @allure.story('Search for a substring of the product name')
+    @pytest.mark.current_behavior
     def test_get_products_search_by_name(
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
@@ -250,10 +269,11 @@ class TestGetProductsFilters:
         products = product_factory(
             products=[
                 ProductData(name=f'{marker} Small hammer drill'),
-                ProductData(name=f'{marker} Precision hammerhead tool'),
+                ProductData(name=f'{marker} Sledgehammers'),
                 ProductData(name=f'{marker} Saw', description=f'{marker} Includes a hammer')
             ]
         )
+        # The contract does not specify substring matching in names alone.
         response = api.get_products(q='hammer')
         check_get_products_response(response, products[:2], 1, 2)
 
@@ -289,6 +309,7 @@ class TestGetProductsFilters:
 class TestGetProductsSpecifications:
 
     @allure.story('Select products with the requested material')
+    @pytest.mark.current_behavior
     def test_get_products_specification_filter(
         self,
         api: ApiClient,
@@ -298,7 +319,9 @@ class TestGetProductsSpecifications:
         products = product_factory(4)
         for product, material in zip(products, ['Steel', 'Steel', 'Wood']):
             specification_factory(product, 'Material', material)
+        specification_factory(products[2], 'Finish', 'Steel')
         specification_factory(products[3], 'Finish', 'Steel')
+        # The contract does not define the syntax or require both fields to match one specification.
         response = api.get_products(by_spec='Material:Steel')
         check_get_products_response(response, products[:2], 1, 2)
 
