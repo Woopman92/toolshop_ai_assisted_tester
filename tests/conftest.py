@@ -10,10 +10,8 @@ from uuid import uuid4
 
 import pytest
 import ulid
-from peewee import SQL
 from peewee import Model
 from peewee import MySQLDatabase
-from peewee import Table
 from playhouse.reflection import Introspector
 from requests import RequestException
 
@@ -80,7 +78,7 @@ def service_available(api: ApiClient) -> None:
 
 @pytest.fixture(scope='session')
 def db(service_available: None) -> Iterator[MySQLDatabase]:
-    """Open a Peewee connection to the dedicated local Toolshop database.
+    """Open the dedicated local Toolshop database and clear test data before the session.
 
     Args:
         service_available: API readiness dependency, completed before any database access.
@@ -89,23 +87,22 @@ def db(service_available: None) -> Iterator[MySQLDatabase]:
         A connected database using the PyMySQL driver.
 
     Raises:
-        pytest.exit.Exception: The configured API is outside the local environment.
+        pytest.exit.Exception: The database configuration is invalid or the API is not local.
+        CleanupError: One or more tables could not be emptied.
     """
     try:
         database = configure_database()
     except ValueError as error:
         pytest.exit(str(error), returncode=2)
     with database.connection_context():
-        # Bulk cleanup is authorized only for a fresh, dedicated test store.
-        for name in (*TEST_DATA_TABLES, *SESSION_DATA_TABLES, 'users'):
-            if name == 'cache':
-                continue
-            table = Table(name).bind(database)
-            if table.select(SQL('1')).exists():
-                pytest.exit(
-                    f'Expected an empty test table: {name}. Prepare the dedicated database first.', returncode=2
-                )
-        clear_tables(database, ('cache', ))
+        tables = (*TEST_DATA_TABLES, *SESSION_DATA_TABLES, 'users')
+        available = set(database.get_tables())
+        if 'toolshop_pytest' not in available:
+            pytest.exit('Missing toolshop_pytest marker. Prepare the dedicated test database first.', returncode=2)
+        missing = set(tables) - available
+        if missing:
+            pytest.exit(f'Missing test tables: {sorted(missing)}', returncode=2)
+        clear_tables(database, tables)
         yield database
 
 
