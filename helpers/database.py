@@ -1,6 +1,9 @@
 """Connection configuration for the local Toolshop database."""
 
+from typing import Any
+
 from peewee import SQL
+from peewee import Model
 from peewee import MySQLDatabase
 from peewee import Table
 
@@ -86,3 +89,59 @@ def clear_tables(db: MySQLDatabase, tables: tuple[str, ...]) -> None:
             failures.append(f'{name}: {type(error).__name__}: {error}')
     if failures:
         raise CleanupError('Database cleanup failed:\n' + '\n'.join(failures))
+
+
+def load_catalog_products(db_models: dict[str, type[Model]], product_ids: list[str]) -> list[dict[str, Any]]:
+    """Build guest catalog representations from persisted products and their relations.
+
+    Args:
+        db_models: Reflected catalog models.
+        product_ids: Created product IDs in fixture order.
+
+    Returns:
+        Expected catalog entries in the supplied ID order.
+
+    Raises:
+        ValueError: An ID is repeated or a product or required relation is missing.
+    """
+    product = db_models['products']
+    brand = db_models['brands']
+    category = db_models['categories']
+    image = db_models['product_images']
+    rows = (
+        product.select(product, brand, category,
+                       image).join_from(product,
+                                        brand).join_from(product,
+                                                         category).join_from(product,
+                                                                             image).where(product.id.in_(product_ids))
+    )
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(product_ids) or by_id.keys() != set(product_ids):
+        raise ValueError('Catalog setup requires distinct saved products with all relations')
+
+    expected = []
+    for product_id in product_ids:
+        row = by_id[product_id]
+        expected.append({
+            'id': row.id,
+            'name': row.name,
+            'description': row.description,
+            'price': float(row.price),
+            'is_location_offer': bool(row.is_location_offer),
+            'is_rental': bool(row.is_rental),
+            'in_stock': (row.stock or 0) > 0,
+            'co2_rating': row.co2_rating,
+            'is_eco_friendly': (row.co2_rating or '').upper() in {'A', 'B'},
+            'brand': {'id': row.brand.id, 'name': row.brand.name},
+            'category': {'id': row.category.id, 'name': row.category.name, 'slug': row.category.slug},
+            'product_image': {
+                'id': row.product_image.id,
+                'by_name': row.product_image.by_name,
+                'by_url': row.product_image.by_url,
+                'source_name': row.product_image.source_name,
+                'source_url': row.product_image.source_url,
+                'file_name': row.product_image.file_name,
+                'title': row.product_image.title,
+            },
+        })
+    return expected

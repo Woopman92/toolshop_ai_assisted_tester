@@ -2,7 +2,6 @@
 
 from collections.abc import Callable
 from typing import Any
-from uuid import uuid4
 
 import allure
 import pytest
@@ -105,17 +104,9 @@ class TestGetProductsSorting:
         ids=['name-asc', 'name-desc', 'price-asc', 'price-desc']
     )
     def test_get_products_sort(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], sort: ProductSort, order: list[int]
+        self, api: ApiClient, sortable_products: list[dict[str, Any]], sort: ProductSort, order: list[int]
     ) -> None:
-        marker = uuid4().hex
-        products = product_factory(
-            products=[
-                ProductData(name=f'{marker} Bravo', price=9.99),
-                ProductData(name=f'{marker} Alpha', price=20.90),
-                ProductData(name=f'{marker} Charlie', price=20.10)
-            ]
-        )
-        expected = [products[index] for index in order]
+        expected = [sortable_products[index] for index in order]
         response = api.get_products(sort=sort)
         check_get_products_response(response, expected, 1, 3, check_order=True)
 
@@ -125,11 +116,8 @@ class TestGetProductsFilters:
 
     @allure.story('Include both price boundaries with and without sorting')
     @pytest.mark.current_behavior
-    def test_get_products_price_range(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
-    ) -> None:
-        products = product_factory(products=[ProductData(price=price) for price in [30.01, 20, 9.99, 30, 10]])
-        expected = [products[4], products[1], products[3]]
+    def test_get_products_price_range(self, api: ApiClient, price_range_products: list[dict[str, Any]]) -> None:
+        expected = [price_range_products[index] for index in (4, 1, 3)]
         unsorted_response = api.get_products(between='price,10,30')
         sorted_response = api.get_products(between='price,10,30', sort='price,asc')
         # The contract does not specify whether both price boundaries are inclusive.
@@ -241,63 +229,38 @@ class TestGetProductsFilters:
 
     @allure.story('Select environmentally friendly products')
     @pytest.mark.current_behavior
-    def test_get_products_eco_friendly_filter(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
-    ) -> None:
-        products = product_factory(products=[ProductData(co2_rating=rating) for rating in ['A', 'B', 'C']])
+    def test_get_products_eco_friendly_filter(self, api: ApiClient, rated_products: list[dict[str, Any]]) -> None:
         # The contract does not specify that the eco filter selects ratings A and B.
         response = api.get_products(eco_friendly=True)
-        check_get_products_response(response, products[:2], 1, 2)
+        check_get_products_response(response, rated_products[:2], 1, 2)
 
     @allure.story('Return products with all CO2 ratings when the eco filter is inactive')
     @pytest.mark.current_behavior
     @pytest.mark.parametrize('eco_friendly', [False, None], ids=['false', 'omitted'])
     def test_get_products_inactive_eco_filter(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], eco_friendly: bool | None
+        self, api: ApiClient, rated_products: list[dict[str, Any]], eco_friendly: bool | None
     ) -> None:
-        products = product_factory(products=[ProductData(co2_rating=rating) for rating in ['A', 'B', 'C']])
         response = api.get_products(eco_friendly=eco_friendly)
         # The documentation does not define the semantics of false or omitted eco_friendly.
-        check_get_products_response(response, products, 1, 3)
+        check_get_products_response(response, rated_products, 1, 3)
 
     @allure.story('Search for a substring of the product name')
     @pytest.mark.current_behavior
-    def test_get_products_search_by_name(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
-    ) -> None:
-        marker = uuid4().hex
-        products = product_factory(
-            products=[
-                ProductData(name=f'{marker} Small hammer drill'),
-                ProductData(name=f'{marker} Sledgehammers'),
-                ProductData(name=f'{marker} Saw', description=f'{marker} Includes a hammer')
-            ]
-        )
+    def test_get_products_search_by_name(self, api: ApiClient, search_products: list[dict[str, Any]]) -> None:
         # The contract does not specify substring matching in names alone.
         response = api.get_products(q='hammer')
-        check_get_products_response(response, products[:2], 1, 2)
+        check_get_products_response(response, search_products[:2], 1, 2)
 
     @allure.story('Apply brand, category and price filters before sorting and pagination')
     def test_get_products_combined_filters_sort_pagination(
-        self,
-        api: ApiClient,
-        product_factory: Callable[..., list[dict[str, Any]]],
-        brand_factory: Callable[[], dict[str, str]],
-        category_factory: Callable[..., dict[str, str]]
+        self, api: ApiClient, combined_filter_products: list[dict[str, Any]]
     ) -> None:
-        brand_a, brand_b = brand_factory(), brand_factory()
-        category_x, category_y = category_factory(), category_factory()
-        products = product_factory(
-            products=[ProductData(price=price) for price in range(20, 10, -1)] +
-            [ProductData(price=9.99), ProductData(price=30.01)],
-            brand=brand_a,
-            category=category_x
-        )
-        product_factory(products=[ProductData(price=10)], brand=brand_b, category=category_x)
-        product_factory(products=[ProductData(price=15.50)], brand=brand_a, category=category_y)
-        expected = list(reversed(products[:10]))
+        expected = list(reversed(combined_filter_products[:10]))
         filters = {
-            'by_brand': brand_a['id'], 'by_category': category_x['id'], 'between': 'price,10,30', 'sort': 'price,asc'
+            'by_brand': expected[0]['brand']['id'],
+            'by_category': expected[0]['category']['id'],
+            'between': 'price,10,30',
+            'sort': 'price,asc'
         }
         first_response = api.get_products(**filters, page=1)
         second_response = api.get_products(**filters, page=2)
@@ -365,9 +328,8 @@ class TestGetProductsEmptyResult:
         'q, between', [('no-matching-product', None), (None, 'price,10,30')], ids=['name', 'price-range']
     )
     def test_get_products_no_matching_products(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]], q: str | None, between: str | None
+        self, api: ApiClient, empty_filter_result: list[dict[str, Any]], q: str | None, between: str | None
     ) -> None:
-        product_factory(products=[ProductData(price=9.99), ProductData(price=30.01)])
         response = api.get_products(q=q, between=between)
         # OpenAPI specifies integer bounds; the local paginator returns null for an empty page.
-        check_get_products_response(response, [], 1, 0)
+        check_get_products_response(response, empty_filter_result, 1, 0)

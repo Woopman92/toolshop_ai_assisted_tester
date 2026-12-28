@@ -31,6 +31,7 @@ from helpers.database import SESSION_DATA_TABLES
 from helpers.database import TEST_DATA_TABLES
 from helpers.database import clear_tables
 from helpers.database import configure_database
+from helpers.database import load_catalog_products
 from helpers.models import ProductData
 from tests.client import ApiClient
 from tests.session import ApiSession
@@ -112,7 +113,7 @@ def db(service_available: None) -> Iterator[MySQLDatabase]:
 
 @pytest.fixture(scope='session')
 def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
-    """Reflect the required reference tables once per test session.
+    """Reflect the required reference and catalog tables once per test session.
 
     Args:
         db: Connected local database.
@@ -123,7 +124,7 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
     Raises:
         RuntimeError: A required table is missing from the migrated schema.
     """
-    tables = ['users', 'product_images']
+    tables = ['users', 'product_images', 'brands', 'categories', 'products', 'product_specs']
     models = Introspector.from_database(db).generate_models(table_names=tables)
     missing = set(tables) - models.keys()
     if missing:
@@ -198,40 +199,53 @@ def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterat
 
 
 @pytest.fixture
-def brand_factory(api: ApiClient) -> Callable[[], dict[str, str]]:
+def brand_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Callable[[], dict[str, str]]:
     """Provide a factory for test-owned brands.
 
     Args:
         api: Guest API client.
+        db_models: Reflected catalog models.
 
     Returns:
         A callable returning the expected nested brand representation.
     """
+
+    created_ids: set[str] = set()
 
     def create_brand() -> dict[str, str]:
         """Create a unique brand and return its expected catalog fields.
 
         Returns:
             Brand ID and name.
+
+        Raises:
+            ValueError: The saved brand ID was already used in the test.
         """
         marker = uuid4().hex
         payload = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
         response = api.store_brand(payload)
-        return {'id': response.json()['id'], 'name': payload['name']}
+        row = db_models['brands'].get_by_id(response.json()['id'])
+        if row.id in created_ids:
+            raise ValueError(f'Catalog setup: duplicate brand ID {row.id}')
+        created_ids.add(row.id)
+        return {'id': row.id, 'name': row.name}
 
     return create_brand
 
 
 @pytest.fixture
-def category_factory(api: ApiClient) -> Callable[..., dict[str, str]]:
+def category_factory(api: ApiClient, db_models: dict[str, type[Model]]) -> Callable[..., dict[str, str]]:
     """Provide a factory for test-owned categories.
 
     Args:
         api: Guest API client.
+        db_models: Reflected catalog models.
 
     Returns:
         A callable returning the expected nested category representation.
     """
+
+    created_ids: set[str] = set()
 
     def create_category(*, parent_id: str | None = None) -> dict[str, str]:
         """Create a unique category, optionally below an existing parent.
@@ -241,11 +255,20 @@ def category_factory(api: ApiClient) -> Callable[..., dict[str, str]]:
 
         Returns:
             Category ID, name and slug.
+
+        Raises:
+            ValueError: The saved category ID was already used or the parent is incorrect.
         """
         marker = uuid4().hex
         payload = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
         response = api.store_category({**payload, 'parent_id': parent_id})
-        return {'id': response.json()['id'], **payload}
+        row = db_models['categories'].get_by_id(response.json()['id'])
+        if row.id in created_ids:
+            raise ValueError(f'Catalog setup: duplicate category ID {row.id}')
+        created_ids.add(row.id)
+        if row.parent_id != parent_id:
+            raise ValueError(f'Catalog setup: wrong parent for category {row.id}')
+        return {'id': row.id, 'name': row.name, 'slug': row.slug}
 
     return create_category
 
@@ -253,6 +276,7 @@ def category_factory(api: ApiClient) -> Callable[..., dict[str, str]]:
 @pytest.fixture
 def product_factory(
     api: ApiClient,
+    db_models: dict[str, type[Model]],
     reference_data: dict[str, dict[str, str]],
     brand_factory: Callable[[], dict[str, str]],
     category_factory: Callable[..., dict[str, str]],
@@ -261,6 +285,7 @@ def product_factory(
 
     Args:
         api: Guest API client.
+        db_models: Reflected catalog models.
         reference_data: Session-owned reference data.
         brand_factory: Factory for catalog brands.
         category_factory: Factory for catalog categories.
@@ -285,10 +310,10 @@ def product_factory(
             category: Existing category representation; creates one if omitted.
 
         Returns:
-            Expected product representations based on input and assigned IDs.
+            Expected product representations read from the database in creation order.
 
         Raises:
-            ValueError: Both inputs are provided or count is negative.
+            ValueError: Invalid inputs or saved products unsuitable for the catalog scenario.
             TypeError: An item is not a ProductData instance.
         """
         if count is not None and products is not None:
@@ -309,7 +334,7 @@ def product_factory(
         brand = brand_factory() if brand is None else brand
         category = category_factory() if category is None else category
 
-        expected = []
+        product_ids = []
         for index, product in enumerate(product_data, start=1):
             payload = {
                 'name': product.name if product.name is not None else f'Product {marker}-{index}',
@@ -326,21 +351,14 @@ def product_factory(
             }
             # Sprint 5 currently returns 201 for creation, although OpenAPI lists 200.
             response = api.store_product(payload, expected_status_code=201)
-            product_id = response.json()['id']
-            expected.append({
-                'id': product_id,
-                'name': payload['name'],
-                'description': payload['description'],
-                'price': payload['price'],
-                'is_location_offer': payload['is_location_offer'],
-                'is_rental': payload['is_rental'],
-                'in_stock': (payload['stock'] or 0) > 0,
-                'co2_rating': payload['co2_rating'],
-                'is_eco_friendly': (payload['co2_rating'] or '').upper() in {'A', 'B'},
-                'brand': brand.copy(),
-                'category': category.copy(),
-                'product_image': product_image.copy(),
-            })
+            product_ids.append(response.json()['id'])
+
+        expected = load_catalog_products(db_models, product_ids)
+        for requested, saved in zip(product_data, expected, strict=True):
+            if saved['brand']['id'] != brand['id'] or saved['category']['id'] != category['id']:
+                raise ValueError(f"Catalog setup: incorrect brand or category for product {saved['id']}")
+            if saved['is_rental'] != requested.is_rental:
+                raise ValueError(f"Catalog setup: incorrect rental status for product {saved['id']}")
         return expected
 
     return create_products
