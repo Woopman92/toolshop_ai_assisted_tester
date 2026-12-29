@@ -55,15 +55,14 @@ class TestGetProductsPagination:
 
     @allure.story('Return the same first page with and without an explicit page number')
     @pytest.mark.current_behavior
+    @pytest.mark.parametrize('page', [None, 1], ids=['omitted', 'page-1'])
     def test_get_products_without_page_parameter(
-        self, api: ApiClient, default_order_products: Callable[[int], list[dict[str, Any]]]
+        self, api: ApiClient, default_order_products: Callable[[int], list[dict[str, Any]]], page: int | None
     ) -> None:
         products = default_order_products(18)
-        default_response = api.get_products()
-        first_response = api.get_products(page=1)
+        response = api.get_products(page=page)
         # OpenAPI does not specify the order when sort is omitted.
-        check_get_products_response(default_response, products)
-        check_get_products_response(first_response, products)
+        check_get_products_response(response, products)
 
     @allure.story('Return the first nine products by ID without query parameters')
     @pytest.mark.current_behavior
@@ -106,13 +105,14 @@ class TestGetProductsFilters:
 
     @allure.story('Include both price boundaries with and without sorting')
     @pytest.mark.current_behavior
-    def test_get_products_price_range(self, api: ApiClient, price_range_products: list[dict[str, Any]]) -> None:
+    @pytest.mark.parametrize('sort', [None, 'price,asc'], ids=['default-order', 'price-asc'])
+    def test_get_products_price_range(
+        self, api: ApiClient, price_range_products: list[dict[str, Any]], sort: ProductSort | None
+    ) -> None:
         expected = [price_range_products[index] for index in (1, 3, 4)]
-        unsorted_response = api.get_products(between='price,10,30')
-        sorted_response = api.get_products(between='price,10,30', sort='price,asc')
+        response = api.get_products(between='price,10,30', sort=sort)
         # The contract does not specify whether both price boundaries are inclusive.
-        check_get_products_response(unsorted_response, expected)
-        check_get_products_response(sorted_response, expected, sort='price,asc')
+        check_get_products_response(response, expected, sort=sort)
 
     @allure.story('Filter by brand, category or their intersection')
     @pytest.mark.parametrize(
@@ -261,20 +261,19 @@ class TestGetProductsFilters:
         check_get_products_response(response, search_products[:2])
 
     @allure.story('Apply brand, category and price filters before sorting and pagination')
+    @pytest.mark.parametrize('page', [1, 2], ids=['page-1', 'page-2'])
     def test_get_products_combined_filters_sort_pagination(
-        self, api: ApiClient, combined_filter_products: list[dict[str, Any]]
+        self, api: ApiClient, combined_filter_products: list[dict[str, Any]], page: int
     ) -> None:
         expected = combined_filter_products[:10]
-        filters = {
-            'by_brand': expected[0]['brand']['id'],
-            'by_category': expected[0]['category']['id'],
-            'between': 'price,10,30',
-            'sort': 'price,asc'
-        }
-        first_response = api.get_products(**filters, page=1)
-        second_response = api.get_products(**filters, page=2)
-        check_get_products_response(first_response, expected, sort='price,asc')
-        check_get_products_response(second_response, expected, expected_page=2, sort='price,asc')
+        response = api.get_products(
+            by_brand=expected[0]['brand']['id'],
+            by_category=expected[0]['category']['id'],
+            between='price,10,30',
+            sort='price,asc',
+            page=page
+        )
+        check_get_products_response(response, expected, expected_page=page, sort='price,asc')
 
 
 @allure.feature('Product specification filters')
