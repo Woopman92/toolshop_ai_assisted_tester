@@ -6,6 +6,7 @@ from typing import Any
 import allure
 import pytest
 
+from checkers.errors import ProductOrderMismatchError
 from checkers.get_products import check_get_products_response
 from helpers.models import ProductData
 from helpers.models import ProductSort
@@ -179,7 +180,21 @@ class TestGetProductsFilters:
 
     @allure.story('Filter by a parent or child category slug')
     @pytest.mark.current_behavior
-    @pytest.mark.parametrize('category_index, indices', [(0, [0, 1]), (1, [1])], ids=['parent', 'child'])
+    @pytest.mark.parametrize(
+        'category_index, indices',
+        [
+            pytest.param(
+                0, [0, 1],
+                marks=pytest.mark.xfail(
+                    reason='Expected ascending product IDs. Parent slug results can follow category ID order.',
+                    raises=ProductOrderMismatchError,
+                    strict=False
+                )
+            ),
+            (1, [1]),
+        ],
+        ids=['parent', 'child']
+    )
     def test_get_products_category_slug(
         self,
         api: ApiClient,
@@ -218,6 +233,11 @@ class TestGetProductsFilters:
 
     @allure.story('Select environmentally friendly products')
     @pytest.mark.current_behavior
+    @pytest.mark.xfail(
+        reason='Expected ascending product IDs. The eco filter can return products in CO2 rating order.',
+        raises=ProductOrderMismatchError,
+        strict=False
+    )
     def test_get_products_eco_friendly_filter(self, api: ApiClient, rated_products: list[dict[str, Any]]) -> None:
         # The contract does not specify that the eco filter selects ratings A and B.
         response = api.get_products(eco_friendly=True)

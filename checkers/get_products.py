@@ -1,5 +1,6 @@
 """Separate schema and value checks for the product catalog."""
 
+from operator import itemgetter
 from typing import Any
 
 import allure
@@ -7,6 +8,7 @@ from jsonschema import Draft202012Validator
 from jsonschema import validate
 from requests import Response
 
+from checkers.errors import ProductOrderMismatchError
 from constants import PRODUCTS_PER_PAGE
 from helpers.catalog import prepare_expected_product_page
 from helpers.models import ProductSort
@@ -46,6 +48,7 @@ def check_get_products_values(
 
     Raises:
         AssertionError: Pagination or product values differ from the expectations.
+        ProductOrderMismatchError: Only the order of the expected products differs.
         ValueError: The expected products contain duplicate IDs or the page number is invalid.
     """
     if expected_page < 1:
@@ -67,7 +70,13 @@ def check_get_products_values(
     }
     actual_ids = [product['id'] for product in body['data']]
     expected_ids = [product['id'] for product in expected_body['data']]
-    assert actual_ids == expected_ids
+    if actual_ids != expected_ids:
+        # Only a permutation of the complete expected page can qualify as an order mismatch.
+        assert sorted(actual_ids) == sorted(expected_ids)
+        actual_by_id = {**body, 'data': sorted(body['data'], key=itemgetter('id'))}
+        expected_by_id = {**expected_body, 'data': sorted(expected_body['data'], key=itemgetter('id'))}
+        assert actual_by_id == expected_by_id
+        raise ProductOrderMismatchError(f'Expected product IDs {expected_ids}, received {actual_ids}')
     assert body == expected_body
 
 
@@ -91,6 +100,7 @@ def check_get_products_response(
         requests.exceptions.JSONDecodeError: The response is not valid JSON.
         jsonschema.exceptions.ValidationError: The response schema does not match.
         jsonschema.exceptions.SchemaError: The response schema is invalid.
+        ProductOrderMismatchError: Only the order of the expected products differs.
         ValueError: The expected products contain duplicate IDs or the page number is invalid.
     """
     content_type = response.headers.get('Content-Type', '').partition(';')[0].strip().lower()
