@@ -2,4 +2,4 @@
 
 import pytest
 
-pytest.register_assert_rewrite('tests.client', 'helpers.database')
+pytest.register_assert_rewrite('tests.client', 'helpers.database', 'checkers')
