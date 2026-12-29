@@ -273,6 +273,7 @@ def product_factory(
         Raises:
             ValueError: Invalid inputs or saved products unsuitable for the catalog scenario.
             TypeError: An item is not a ProductData instance.
+            AssertionError: Saved product fields differ from the inserted values.
         """
         if count is not None and products is not None:
             raise ValueError('Specify either count or products')
@@ -308,12 +309,6 @@ def product_factory(
                 'product_image_id': product_image_id,
             })
         db_models['products'].insert_many(rows).execute()
-        expected = load_catalog_products(db_models, [row['id'] for row in rows])
-        for requested, saved in zip(product_data, expected, strict=True):
-            if saved['brand']['id'] != brand['id'] or saved['category']['id'] != category['id']:
-                raise ValueError(f"Catalog setup: incorrect brand or category for product {saved['id']}")
-            if saved['is_rental'] != requested.is_rental:
-                raise ValueError(f"Catalog setup: incorrect rental status for product {saved['id']}")
-        return expected
+        return load_catalog_products(db_models, rows)
 
     return create_products

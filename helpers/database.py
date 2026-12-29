@@ -1,5 +1,6 @@
 """Connection configuration for the local Toolshop database."""
 
+from decimal import Decimal
 from typing import Any
 
 from peewee import SQL
@@ -91,33 +92,51 @@ def clear_tables(db: MySQLDatabase, tables: tuple[str, ...]) -> None:
         raise CleanupError('Database cleanup failed:\n' + '\n'.join(failures))
 
 
-def load_catalog_products(db_models: dict[str, type[Model]], product_ids: list[str]) -> list[dict[str, Any]]:
+def load_catalog_products(
+    db_models: dict[str, type[Model]],
+    inserted_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
     """Build guest catalog representations from persisted products and their relations.
 
     Args:
         db_models: Reflected catalog models.
-        product_ids: Created product IDs in fixture order.
+        inserted_rows: Product values passed to insert_many in fixture order.
 
     Returns:
-        Expected catalog entries in the supplied ID order.
+        Expected catalog entries in insertion order.
 
     Raises:
         ValueError: An ID is repeated or a product or required relation is missing.
+        AssertionError: The saved product fields differ from the inserted values.
     """
+    product_ids = [row['id'] for row in inserted_rows]
     product = db_models['products']
     brand = db_models['brands']
     category = db_models['categories']
     image = db_models['product_images']
-    rows = (
-        product.select(product, brand, category,
-                       image).join_from(product,
-                                        brand).join_from(product,
-                                                         category).join_from(product,
-                                                                             image).where(product.id.in_(product_ids))
-    )
-    by_id = {row.id: row for row in rows}
+    query = product.select(product, brand, category, image)
+    query = query.join_from(product, brand).join_from(product, category).join_from(product, image)
+    by_id = {row.id: row for row in query.where(product.id.in_(product_ids))}
     if len(by_id) != len(product_ids) or by_id.keys() != set(product_ids):
         raise ValueError('Catalog setup requires distinct saved products with all relations')
+
+    expected_by_id = {row['id']: {**row, 'price': Decimal(str(row['price']))} for row in inserted_rows}
+    saved_by_id = {
+        row.id: {
+            'id': row.id,
+            'name': row.name,
+            'description': row.description,
+            'price': row.price,
+            'stock': row.stock,
+            'co2_rating': row.co2_rating,
+            'is_location_offer': row.is_location_offer,
+            'is_rental': row.is_rental,
+            'brand_id': row.brand_id,
+            'category_id': row.category_id,
+            'product_image_id': row.product_image_id,
+        } for row in by_id.values()
+    }
+    assert saved_by_id == expected_by_id, 'Catalog setup differs from the inserted data'
 
     expected = []
     for product_id in product_ids:

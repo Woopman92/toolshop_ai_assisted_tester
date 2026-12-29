@@ -80,15 +80,9 @@ def rated_products(product_factory: Callable[..., list[dict[str, Any]]]) -> list
 
     Returns:
         Saved products in A, B, C order.
-
-    Raises:
-        ValueError: The saved ratings cannot represent the eco filter scenario.
     """
     ratings = ['A', 'B', 'C']
-    products = product_factory(products=[ProductData(co2_rating=rating) for rating in ratings])
-    if [product['co2_rating'] for product in products] != ratings:
-        raise ValueError('Catalog setup: incorrect CO2 ratings for the eco filter')
-    return products
+    return product_factory(products=[ProductData(co2_rating=rating) for rating in ratings])
 
 
 @pytest.fixture
@@ -100,9 +94,6 @@ def sortable_products(product_factory: Callable[..., list[dict[str, Any]]]) -> l
 
     Returns:
         Saved products in Bravo, Alpha, Charlie order.
-
-    Raises:
-        ValueError: Saved names or prices differ from the sorting inputs.
     """
     marker = uuid4().hex
     data = [
@@ -110,12 +101,7 @@ def sortable_products(product_factory: Callable[..., list[dict[str, Any]]]) -> l
         ProductData(name=f'{marker} Alpha', price=20.90),
         ProductData(name=f'{marker} Charlie', price=20.10)
     ]
-    products = product_factory(products=data)
-    if [product['name'] for product in products] != [item.name for item in data]:
-        raise ValueError('Invalid name sorting setup')
-    if [product['price'] for product in products] != [item.price for item in data]:
-        raise ValueError('Invalid price sorting setup')
-    return products
+    return product_factory(products=data)
 
 
 @pytest.fixture
@@ -127,15 +113,9 @@ def price_range_products(product_factory: Callable[..., list[dict[str, Any]]]) -
 
     Returns:
         Saved products in creation order.
-
-    Raises:
-        ValueError: The saved prices do not preserve the range boundaries.
     """
     prices = [30.01, 20, 9.99, 30, 10]
-    products = product_factory(products=[ProductData(price=price) for price in prices])
-    if [product['price'] for product in products] != prices:
-        raise ValueError('Invalid price range setup')
-    return products
+    return product_factory(products=[ProductData(price=price) for price in prices])
 
 
 @pytest.fixture
@@ -185,9 +165,6 @@ def combined_filter_products(
 
     Returns:
         The primary brand and category batch in creation order, including out-of-range prices.
-
-    Raises:
-        ValueError: The saved prices do not distinguish the filter cases.
     """
     brand_a, brand_b = brand_factory(), brand_factory()
     category_x, category_y = category_factory(), category_factory()
@@ -195,11 +172,8 @@ def combined_filter_products(
     products = product_factory(
         products=[ProductData(price=price) for price in prices], brand=brand_a, category=category_x
     )
-    other_brand = product_factory(products=[ProductData(price=10)], brand=brand_b, category=category_x)
-    other_category = product_factory(products=[ProductData(price=15.50)], brand=brand_a, category=category_y)
-    saved_prices = [product['price'] for product in products + other_brand + other_category]
-    if saved_prices != [*prices, 10, 15.50]:
-        raise ValueError('Invalid combined filter setup')
+    product_factory(products=[ProductData(price=10)], brand=brand_b, category=category_x)
+    product_factory(products=[ProductData(price=15.50)], brand=brand_a, category=category_y)
     return products
 
 
@@ -214,12 +188,10 @@ def empty_filter_result(product_factory: Callable[..., list[dict[str, Any]]]) ->
         The empty list expected for both queries.
 
     Raises:
-        ValueError: The saved products do not meet the empty-result conditions.
+        ValueError: A product name matches the search term.
     """
     prices = [9.99, 30.01]
     products = product_factory(products=[ProductData(price=price) for price in prices])
-    if [product['price'] for product in products] != prices:
-        raise ValueError('Invalid empty price range setup')
     if any('no-matching-product' in product['name'].lower() for product in products):
         raise ValueError('Unexpected name match in empty-result setup')
     return []
