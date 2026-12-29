@@ -1,7 +1,6 @@
 """Catalog-specific setup fixtures."""
 
 from collections.abc import Callable
-from operator import itemgetter
 from typing import Any
 from uuid import uuid4
 
@@ -39,37 +38,37 @@ def specification_factory(db_models: dict[str, type[Model]]) -> Callable[[dict[s
 
 
 @pytest.fixture
-def numbered_products(product_factory: Callable[..., list[dict[str, Any]]]) -> Callable[[int], list[dict[str, Any]]]:
-    """Provide numbered catalog products for name sorting checks.
+def default_order_products(
+    product_factory: Callable[..., list[dict[str, Any]]]
+) -> Callable[[int], list[dict[str, Any]]]:
+    """Provide a catalog with ID order distinct from insertion, name and price order.
 
     Args:
-        product_factory: Peewee factory for creating a batch of products.
+        product_factory: Peewee factory for creating products.
 
     Returns:
-        A callable returning expected products in ascending name order.
+        A callable creating a catalog of the requested size in insertion order.
     """
 
-    def create_numbered_products(count: int) -> list[dict[str, Any]]:
-        """Create even-numbered products first to distinguish name order from creation order.
+    def create_products(count: int) -> list[dict[str, Any]]:
+        """Place the largest ID near the middle and the smallest last.
 
         Args:
             count: Number of products to create.
 
         Returns:
-            Expected products sorted by name.
-
-        Raises:
-            ValueError: Saved names differ from the numbered sorting setup.
+            Saved products in insertion order.
         """
-        marker = uuid4().hex
-        numbers = list(range(2, count + 1, 2)) + list(range(1, count + 1, 2))
-        names = [f'Product {marker}-{number:02}' for number in numbers]
-        products = product_factory(products=[ProductData(name=name) for name in names])
-        if [product['name'] for product in products] != names:
-            raise ValueError('Catalog setup: incorrect names for sorted pagination')
-        return sorted(products, key=itemgetter('name'))
+        ids = sorted(str(ulid.new()) for _ in range(count))
+        middle = count // 2
+        insertion_ids = [*ids[1:middle], ids[-1], *ids[middle:-1], ids[0]]
+        return product_factory(
+            products=[
+                ProductData(id=product_id, price=index) for index, product_id in enumerate(insertion_ids, start=1)
+            ]
+        )
 
-    return create_numbered_products
+    return create_products
 
 
 @pytest.fixture

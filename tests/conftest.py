@@ -263,7 +263,7 @@ def product_factory(
 
         Args:
             count: Number of products with default fields; defaults to one.
-            products: Explicit product data, one instance per product.
+            products: Explicit product data, one instance per product. Omitted IDs receive fresh ULIDs.
             brand: Existing brand representation; creates one if omitted.
             category: Existing category representation; creates one if omitted.
 
@@ -294,7 +294,7 @@ def product_factory(
         rows = []
         for index, product in enumerate(product_data, start=1):
             rows.append({
-                'id': str(ulid.new()),
+                'id': product.id if product.id is not None else str(ulid.new()),
                 'name': product.name if product.name is not None else f'Product {marker}-{index}',
                 'description':
                     product.description if product.description is not None else f'Test product {marker}-{index}',

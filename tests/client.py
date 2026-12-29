@@ -1,16 +1,15 @@
 """Client for the Toolshop Sprint 5 API."""
 
 from dataclasses import dataclass
-from typing import Literal
 
 from requests import Response
 
 from constants import HEALTH_TIMEOUT
+from helpers.models import ProductSort
 from tests.session import ApiSession
 
 STATUS_PATH = '/status'
 PRODUCTS_PATH = '/products'
-ProductSort = Literal['name,asc', 'name,desc', 'price,asc', 'price,desc']
 
 
 @dataclass

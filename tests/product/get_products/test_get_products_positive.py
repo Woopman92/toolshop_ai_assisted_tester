@@ -7,10 +7,9 @@ import allure
 import pytest
 
 from checkers.get_products import check_get_products_response
-from constants import PRODUCTS_PER_PAGE
 from helpers.models import ProductData
+from helpers.models import ProductSort
 from tests.client import ApiClient
-from tests.client import ProductSort
 
 pytestmark = [allure.epic('GET /products - positive'), pytest.mark.positive]
 
@@ -31,13 +30,14 @@ class TestGetProducts:
         )
         response = api.get_products()
         # The contract does not define the stock threshold or the ratings that set the eco flag.
-        check_get_products_response(response, expected_products, expected_page=1, expected_total=2)
+        check_get_products_response(response, expected_products)
 
 
 @allure.feature('Catalog pagination')
 class TestGetProductsPagination:
 
-    @allure.story('Return complete and partial pages in the requested order')
+    @allure.story('Return complete and partial pages in ascending ID order')
+    @pytest.mark.current_behavior
     @pytest.mark.parametrize(
         'count, page', [(9, 1), (10, 1), (10, 2), (18, 1), (18, 2)],
         ids=[
@@ -45,53 +45,44 @@ class TestGetProductsPagination:
         ]
     )
     def test_get_products_pagination(
-        self, api: ApiClient, numbered_products: Callable[[int], list[dict[str, Any]]], count: int, page: int
+        self, api: ApiClient, default_order_products: Callable[[int], list[dict[str, Any]]], count: int, page: int
     ) -> None:
-        products = numbered_products(count)
-        start = (page - 1) * PRODUCTS_PER_PAGE
-        end = start + PRODUCTS_PER_PAGE
-        ascending_page = products[start:end]
-        descending_page = products[::-1][start:end]
+        products = default_order_products(count)
+        response = api.get_products(page=page)
+        # OpenAPI does not specify the order when sort is omitted.
+        check_get_products_response(response, products, expected_page=page)
 
-        ascending_response = api.get_products(sort='name,asc', page=page)
-        descending_response = api.get_products(sort='name,desc', page=page)
-
-        check_get_products_response(ascending_response, ascending_page, page, count, check_order=True)
-        check_get_products_response(descending_response, descending_page, page, count, check_order=True)
-
-    @allure.story('Default to the first sorted page when page is omitted')
+    @allure.story('Return the same first page with and without an explicit page number')
+    @pytest.mark.current_behavior
     def test_get_products_without_page_parameter(
-        self, api: ApiClient, numbered_products: Callable[[int], list[dict[str, Any]]]
+        self, api: ApiClient, default_order_products: Callable[[int], list[dict[str, Any]]]
     ) -> None:
-        expected = numbered_products(10)[:PRODUCTS_PER_PAGE]
-        response = api.get_products(sort='name,asc')
-        check_get_products_response(response, expected, 1, 10, check_order=True)
+        products = default_order_products(18)
+        default_response = api.get_products()
+        first_response = api.get_products(page=1)
+        # OpenAPI does not specify the order when sort is omitted.
+        check_get_products_response(default_response, products)
+        check_get_products_response(first_response, products)
 
-    @allure.story('Return a full first page without query parameters')
+    @allure.story('Return the first nine products by ID without query parameters')
+    @pytest.mark.current_behavior
     def test_get_products_default_page_limit(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
+        self, api: ApiClient, default_order_products: Callable[[int], list[dict[str, Any]]]
     ) -> None:
-        products = product_factory(10)
+        products = default_order_products(10)
         response = api.get_products()
-        check_get_products_response(response, products, 1, 10, allow_page_subset=True)
-
-    @allure.story('Return any one catalog product on the unsorted second page')
-    def test_get_products_unsorted_second_page(
-        self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
-    ) -> None:
-        products = product_factory(10)
-        response = api.get_products(page=2)
-        check_get_products_response(response, products, 2, 10, allow_page_subset=True)
+        # OpenAPI does not specify the order when sort is omitted.
+        check_get_products_response(response, products)
 
     @allure.story('Return an empty page beyond the last page')
     @pytest.mark.current_behavior
     def test_get_products_page_beyond_last(
         self, api: ApiClient, product_factory: Callable[..., list[dict[str, Any]]]
     ) -> None:
-        product_factory(10)
+        products = product_factory(10)
         response = api.get_products(page=3)
         # OpenAPI does not define out-of-range pages or null boundaries.
-        check_get_products_response(response, [], 3, 10)
+        check_get_products_response(response, products, expected_page=3)
 
 
 @allure.feature('Catalog sorting')
@@ -99,16 +90,14 @@ class TestGetProductsSorting:
 
     @allure.story('Sort products by name or price in either direction')
     @pytest.mark.parametrize(
-        'sort, order', [('name,asc', [1, 0, 2]), ('name,desc', [2, 0, 1]), ('price,asc', [0, 2, 1]),
-                        ('price,desc', [1, 2, 0])],
+        'sort', ['name,asc', 'name,desc', 'price,asc', 'price,desc'],
         ids=['name-asc', 'name-desc', 'price-asc', 'price-desc']
     )
     def test_get_products_sort(
-        self, api: ApiClient, sortable_products: list[dict[str, Any]], sort: ProductSort, order: list[int]
+        self, api: ApiClient, sortable_products: list[dict[str, Any]], sort: ProductSort
     ) -> None:
-        expected = [sortable_products[index] for index in order]
         response = api.get_products(sort=sort)
-        check_get_products_response(response, expected, 1, 3, check_order=True)
+        check_get_products_response(response, sortable_products, sort=sort)
 
 
 @allure.feature('Catalog filtering')
@@ -117,16 +106,16 @@ class TestGetProductsFilters:
     @allure.story('Include both price boundaries with and without sorting')
     @pytest.mark.current_behavior
     def test_get_products_price_range(self, api: ApiClient, price_range_products: list[dict[str, Any]]) -> None:
-        expected = [price_range_products[index] for index in (4, 1, 3)]
+        expected = [price_range_products[index] for index in (1, 3, 4)]
         unsorted_response = api.get_products(between='price,10,30')
         sorted_response = api.get_products(between='price,10,30', sort='price,asc')
         # The contract does not specify whether both price boundaries are inclusive.
-        check_get_products_response(unsorted_response, expected, 1, 3)
-        check_get_products_response(sorted_response, expected, 1, 3, check_order=True)
+        check_get_products_response(unsorted_response, expected)
+        check_get_products_response(sorted_response, expected, sort='price,asc')
 
     @allure.story('Filter by brand, category or their intersection')
     @pytest.mark.parametrize(
-        'filters, order', [('brand', [0, 1]), ('category', [0, 2]), ('both', [0])],
+        'filters, indices', [('brand', [0, 1]), ('category', [0, 2]), ('both', [0])],
         ids=['brand', 'category', 'combined']
     )
     def test_get_products_brand_and_category(
@@ -136,7 +125,7 @@ class TestGetProductsFilters:
         brand_factory: Callable[[], dict[str, str]],
         category_factory: Callable[..., dict[str, str]],
         filters: str,
-        order: list[int]
+        indices: list[int]
     ) -> None:
         brand_a, brand_b = brand_factory(), brand_factory()
         category_x, category_y = category_factory(), category_factory()
@@ -151,11 +140,11 @@ class TestGetProductsFilters:
             'both': {'by_brand': brand_a['id'], 'by_category': category_x['id']},
         }
         response = api.get_products(**queries[filters])
-        check_get_products_response(response, [products[index] for index in order], 1, len(order))
+        check_get_products_response(response, [products[index] for index in indices])
 
     @allure.story('Filter by multiple brands and categories')
     @pytest.mark.parametrize(
-        'filters, order',
+        'filters, indices',
         [
             pytest.param('brand', [0, 1, 2, 3], marks=pytest.mark.current_behavior),
             ('category', [0, 1, 3, 4]),
@@ -170,7 +159,7 @@ class TestGetProductsFilters:
         brand_factory: Callable[[], dict[str, str]],
         category_factory: Callable[..., dict[str, str]],
         filters: str,
-        order: list[int]
+        indices: list[int]
     ) -> None:
         brand_a, brand_b, brand_c = [brand_factory() for _ in range(3)]
         category_x, category_y, category_z = [category_factory() for _ in range(3)]
@@ -186,11 +175,11 @@ class TestGetProductsFilters:
             'both': {'by_brand': brands, 'by_category': categories}
         }
         response = api.get_products(**queries[filters])
-        check_get_products_response(response, [products[index] for index in order], 1, len(order))
+        check_get_products_response(response, [products[index] for index in indices])
 
     @allure.story('Filter by a parent or child category slug')
     @pytest.mark.current_behavior
-    @pytest.mark.parametrize('category_index, order', [(0, [0, 1]), (1, [1])], ids=['parent', 'child'])
+    @pytest.mark.parametrize('category_index, indices', [(0, [0, 1]), (1, [1])], ids=['parent', 'child'])
     def test_get_products_category_slug(
         self,
         api: ApiClient,
@@ -198,7 +187,7 @@ class TestGetProductsFilters:
         brand_factory: Callable[[], dict[str, str]],
         category_factory: Callable[..., dict[str, str]],
         category_index: int,
-        order: list[int]
+        indices: list[int]
     ) -> None:
         brand = brand_factory()
         parent = category_factory()
@@ -206,7 +195,7 @@ class TestGetProductsFilters:
         products = [product_factory(brand=brand, category=category)[0] for category in categories]
         response = api.get_products(by_category_slug=categories[category_index]['slug'])
         # The documentation does not specify inclusion of the parent and its direct children.
-        check_get_products_response(response, [products[index] for index in order], 1, len(order))
+        check_get_products_response(response, [products[index] for index in indices])
 
     @allure.story('Select products for sale or rental')
     @pytest.mark.parametrize('rental, index', [(True, 1), (False, 0)], ids=['rental', 'sale'])
@@ -215,7 +204,7 @@ class TestGetProductsFilters:
     ) -> None:
         products = product_factory(products=[ProductData(), ProductData(is_rental=True)])
         response = api.get_products(is_rental=rental)
-        check_get_products_response(response, [products[index]], 1, 1)
+        check_get_products_response(response, [products[index]])
 
     @allure.story('Exclude rental products when the rental filter is omitted')
     @pytest.mark.current_behavior
@@ -225,14 +214,14 @@ class TestGetProductsFilters:
         products = product_factory(products=[ProductData(), ProductData(is_rental=True)])
         response = api.get_products()
         # The OpenAPI contract does not specify a default for is_rental.
-        check_get_products_response(response, [products[0]], 1, 1)
+        check_get_products_response(response, [products[0]])
 
     @allure.story('Select environmentally friendly products')
     @pytest.mark.current_behavior
     def test_get_products_eco_friendly_filter(self, api: ApiClient, rated_products: list[dict[str, Any]]) -> None:
         # The contract does not specify that the eco filter selects ratings A and B.
         response = api.get_products(eco_friendly=True)
-        check_get_products_response(response, rated_products[:2], 1, 2)
+        check_get_products_response(response, rated_products[:2])
 
     @allure.story('Return products with all CO2 ratings when the eco filter is inactive')
     @pytest.mark.current_behavior
@@ -242,20 +231,20 @@ class TestGetProductsFilters:
     ) -> None:
         response = api.get_products(eco_friendly=eco_friendly)
         # The documentation does not define the semantics of false or omitted eco_friendly.
-        check_get_products_response(response, rated_products, 1, 3)
+        check_get_products_response(response, rated_products)
 
     @allure.story('Search for a substring of the product name')
     @pytest.mark.current_behavior
     def test_get_products_search_by_name(self, api: ApiClient, search_products: list[dict[str, Any]]) -> None:
         # The contract does not specify substring matching in names alone.
         response = api.get_products(q='hammer')
-        check_get_products_response(response, search_products[:2], 1, 2)
+        check_get_products_response(response, search_products[:2])
 
     @allure.story('Apply brand, category and price filters before sorting and pagination')
     def test_get_products_combined_filters_sort_pagination(
         self, api: ApiClient, combined_filter_products: list[dict[str, Any]]
     ) -> None:
-        expected = list(reversed(combined_filter_products[:10]))
+        expected = combined_filter_products[:10]
         filters = {
             'by_brand': expected[0]['brand']['id'],
             'by_category': expected[0]['category']['id'],
@@ -264,8 +253,8 @@ class TestGetProductsFilters:
         }
         first_response = api.get_products(**filters, page=1)
         second_response = api.get_products(**filters, page=2)
-        check_get_products_response(first_response, expected[:PRODUCTS_PER_PAGE], 1, 10, check_order=True)
-        check_get_products_response(second_response, expected[PRODUCTS_PER_PAGE:], 2, 10, check_order=True)
+        check_get_products_response(first_response, expected, sort='price,asc')
+        check_get_products_response(second_response, expected, expected_page=2, sort='price,asc')
 
 
 @allure.feature('Product specification filters')
@@ -286,12 +275,12 @@ class TestGetProductsSpecifications:
         specification_factory(products[3], 'Finish', 'Steel')
         # The contract does not define the syntax or require both fields to match one specification.
         response = api.get_products(by_spec='Material:Steel')
-        check_get_products_response(response, products[:2], 1, 2)
+        check_get_products_response(response, products[:2])
 
     @allure.story('Select products by multiple specification values and names')
     @pytest.mark.current_behavior
     @pytest.mark.parametrize(
-        'spec, order', [('Material:Steel|Wood', [0, 1, 2, 3]), ('Material:Steel|Wood,Color:Red', [0, 2])],
+        'spec, indices', [('Material:Steel|Wood', [0, 1, 2, 3]), ('Material:Steel|Wood,Color:Red', [0, 2])],
         ids=['multiple-values', 'multiple-specifications']
     )
     def test_get_products_multiple_specifications(
@@ -300,7 +289,7 @@ class TestGetProductsSpecifications:
         product_factory: Callable[..., list[dict[str, Any]]],
         specification_factory: Callable[[dict[str, Any], str, str], None],
         spec: str,
-        order: list[int]
+        indices: list[int]
     ) -> None:
         products = product_factory(5)
         for product, (material, color) in zip(products,
@@ -310,7 +299,7 @@ class TestGetProductsSpecifications:
             specification_factory(product, 'Color', color)
         response = api.get_products(by_spec=spec)
         # The contract does not define the pipe-separated OR and comma-separated AND semantics.
-        check_get_products_response(response, [products[index] for index in order], 1, len(order))
+        check_get_products_response(response, [products[index] for index in indices])
 
 
 @allure.feature('Empty catalog pages')
@@ -321,7 +310,7 @@ class TestGetProductsEmptyResult:
     def test_get_products_empty_catalog(self, api: ApiClient) -> None:
         response = api.get_products()
         # OpenAPI specifies integer bounds; the local paginator returns null for an empty page.
-        check_get_products_response(response, [], 1, 0)
+        check_get_products_response(response, [])
 
     @allure.story('Return an empty page when a valid filter has no matching products')
     @pytest.mark.parametrize(
@@ -332,4 +321,4 @@ class TestGetProductsEmptyResult:
     ) -> None:
         response = api.get_products(q=q, between=between)
         # OpenAPI specifies integer bounds; the local paginator returns null for an empty page.
-        check_get_products_response(response, empty_filter_result, 1, 0)
+        check_get_products_response(response, empty_filter_result)

@@ -1,6 +1,5 @@
 """Separate schema and value checks for the product catalog."""
 
-from operator import itemgetter
 from typing import Any
 
 import allure
@@ -9,6 +8,8 @@ from jsonschema import validate
 from requests import Response
 
 from constants import PRODUCTS_PER_PAGE
+from helpers.catalog import prepare_expected_product_page
+from helpers.models import ProductSort
 from schemas.get_products import GET_PRODUCTS_EMPTY_PAGE_SCHEMA
 from schemas.get_products import GET_PRODUCTS_SCHEMA
 
@@ -32,53 +33,41 @@ def check_get_products_schema(body: Any, *, empty_page: bool = False) -> None:
 def check_get_products_values(
     body: dict[str, Any],
     expected_products: list[dict[str, Any]],
-    expected_page: int,
-    expected_total: int,
+    expected_page: int = 1,
     *,
-    check_order: bool = False,
-    allow_page_subset: bool = False
+    sort: ProductSort | None = None
 ) -> None:
     """
     Args:
         body: Response body already validated against the product page schema.
-        expected_products: Expected products for this page, or all matches when allow_page_subset is enabled.
+        expected_products: All matching products before sorting and pagination.
         expected_page: Requested page number.
-        expected_total: Total number of matching products.
-        check_order: Whether the product order must match the expected list.
-        allow_page_subset: Whether any page-sized subset of the expected products is valid.
+        sort: Requested sort, or None to expect ascending IDs.
 
     Raises:
         AssertionError: Pagination or product values differ from the expectations.
-        ValueError: The expected products contain duplicate IDs or do not match pagination.
+        ValueError: The expected products contain duplicate IDs or the page number is invalid.
     """
+    if expected_page < 1:
+        raise ValueError('Expected page must be positive')
+    expected_total = len(expected_products)
     first = (expected_page - 1) * PRODUCTS_PER_PAGE + 1
     last = min(expected_page * PRODUCTS_PER_PAGE, expected_total)
     page_count = max(0, last - first + 1)
     if len({product['id'] for product in expected_products}) != len(expected_products):
         raise ValueError('Expected products must have unique IDs')
-    if allow_page_subset:
-        if len(expected_products) != expected_total:
-            raise ValueError('Expected product pool must contain every matching product')
-        expected_by_id = {product['id']: product for product in expected_products}
-        actual_ids = [product['id'] for product in body['data']]
-        assert len(actual_ids) == page_count
-        assert len(actual_ids) == len(set(actual_ids))
-        assert set(actual_ids) <= expected_by_id.keys()
-        expected_products = [expected_by_id[product_id] for product_id in actual_ids]
-    if len(expected_products) != page_count:
-        raise ValueError('Expected product count does not match pagination')
     expected_body = {
         'current_page': expected_page,
-        'data': expected_products,
+        'data': prepare_expected_product_page(expected_products, expected_page, sort),
         'from': first if page_count else None,
         'last_page': max(1, (expected_total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE),
         'per_page': PRODUCTS_PER_PAGE,
         'to': last if page_count else None,
         'total': expected_total,
     }
-    if not check_order:
-        body = {**body, 'data': sorted(body['data'], key=itemgetter('id'))}
-        expected_body['data'] = sorted(expected_products, key=itemgetter('id'))
+    actual_ids = [product['id'] for product in body['data']]
+    expected_ids = [product['id'] for product in expected_body['data']]
+    assert actual_ids == expected_ids
     assert body == expected_body
 
 
@@ -86,37 +75,27 @@ def check_get_products_values(
 def check_get_products_response(
     response: Response,
     expected_products: list[dict[str, Any]],
-    expected_page: int,
-    expected_total: int,
+    expected_page: int = 1,
     *,
-    check_order: bool = False,
-    allow_page_subset: bool = False
+    sort: ProductSort | None = None
 ) -> None:
     """
     Args:
         response: Catalog response with a validated HTTP status.
-        expected_products: Expected products for this page, or all matches when allow_page_subset is enabled.
+        expected_products: All matching products before sorting and pagination.
         expected_page: Requested page number.
-        expected_total: Total number of matching products.
-        check_order: Whether the product order must match the expected list.
-        allow_page_subset: Whether any page-sized subset of the expected products is valid.
+        sort: Requested sort, or None to expect ascending IDs.
 
     Raises:
         AssertionError: The media type or response values are incorrect.
         requests.exceptions.JSONDecodeError: The response is not valid JSON.
         jsonschema.exceptions.ValidationError: The response schema does not match.
         jsonschema.exceptions.SchemaError: The response schema is invalid.
-        ValueError: The expected products contain duplicate IDs or do not match pagination.
+        ValueError: The expected products contain duplicate IDs or the page number is invalid.
     """
     content_type = response.headers.get('Content-Type', '').partition(';')[0].strip().lower()
     assert content_type == 'application/json'
     body = response.json()
-    check_get_products_schema(body, empty_page=not expected_products)
-    check_get_products_values(
-        body,
-        expected_products,
-        expected_page,
-        expected_total,
-        check_order=check_order,
-        allow_page_subset=allow_page_subset
-    )
+    empty_page = (expected_page - 1) * PRODUCTS_PER_PAGE >= len(expected_products)
+    check_get_products_schema(body, empty_page=empty_page)
+    check_get_products_values(body, expected_products, expected_page, sort=sort)
