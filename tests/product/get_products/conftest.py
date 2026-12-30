@@ -72,6 +72,44 @@ def default_order_products(
 
 
 @pytest.fixture
+def nonmatching_filter_products(product_factory: Callable[..., list[dict[str, Any]]]) -> None:
+    """Keep matching rows a small fraction of the catalog for the observed index scans.
+
+    Args:
+        product_factory: Creates products in an unrelated category outside the price and eco filters.
+    """
+    product_factory(products=[ProductData(price=50, co2_rating='C') for _ in range(64)])
+
+
+@pytest.fixture
+def category_slug_products(
+    category_factory: Callable[..., dict[str, str]],
+    brand_factory: Callable[[], dict[str, str]],
+    product_factory: Callable[..., list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Create parent, child and unrelated products with IDs opposite to category order.
+
+    Args:
+        category_factory: Factory for categories and their children.
+        brand_factory: Factory for the shared brand.
+        product_factory: Factory for products in each category.
+
+    Returns:
+        Saved products in parent, child and unrelated category order.
+    """
+    parent = category_factory()
+    categories = [parent, category_factory(parent_id=parent['id']), category_factory()]
+    ids = sorted(str(ulid.new()) for _ in categories)
+    brand = brand_factory()
+    by_category = {}
+    # Both insertion order and ascending product IDs run opposite to ascending category IDs.
+    for index, category in enumerate(sorted(categories, key=lambda item: item['id'], reverse=True)):
+        data = ProductData(id=ids[index], name=f'{brand["name"]} {index}', price=10 + index)
+        by_category[category['id']] = product_factory(products=[data], brand=brand, category=category)[0]
+    return [by_category[category['id']] for category in categories]
+
+
+@pytest.fixture
 def rated_products(product_factory: Callable[..., list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Create products spanning the eco-friendly and other ratings.
 
@@ -79,10 +117,16 @@ def rated_products(product_factory: Callable[..., list[dict[str, Any]]]) -> list
         product_factory: Peewee factory for creating a batch of products.
 
     Returns:
-        Saved products in A, B, C order.
+        Saved products in B, A, C insertion order.
     """
-    ratings = ['A', 'B', 'C']
-    return product_factory(products=[ProductData(co2_rating=rating) for rating in ratings])
+    ids = sorted(str(ulid.new()) for _ in range(3))
+    marker = uuid4().hex
+    data = [
+        ProductData(id=ids[0], name=f'{marker} Alpha', price=10, co2_rating='B'),
+        ProductData(id=ids[2], name=f'{marker} Bravo', price=20, co2_rating='A'),
+        ProductData(id=ids[1], name=f'{marker} Charlie', price=30, co2_rating='C')
+    ]
+    return product_factory(products=data)
 
 
 @pytest.fixture
@@ -96,10 +140,11 @@ def sortable_products(product_factory: Callable[..., list[dict[str, Any]]]) -> l
         Saved products in Bravo, Alpha, Charlie order.
     """
     marker = uuid4().hex
+    ids = sorted(str(ulid.new()) for _ in range(3))
     data = [
-        ProductData(name=f'{marker} Bravo', price=9.99),
-        ProductData(name=f'{marker} Alpha', price=20.90),
-        ProductData(name=f'{marker} Charlie', price=20.10)
+        ProductData(id=ids[0], name=f'{marker} Bravo', price=9.99),
+        ProductData(id=ids[1], name=f'{marker} Alpha', price=20.90),
+        ProductData(id=ids[2], name=f'{marker} Charlie', price=20.10)
     ]
     return product_factory(products=data)
 
@@ -115,7 +160,8 @@ def price_range_products(product_factory: Callable[..., list[dict[str, Any]]]) -
         Saved products in creation order.
     """
     prices = [30.01, 20, 9.99, 30, 10]
-    return product_factory(products=[ProductData(price=price) for price in prices])
+    ids = sorted(str(ulid.new()) for _ in prices)
+    return product_factory(products=[ProductData(id=pid, price=price) for pid, price in zip(ids, prices)])
 
 
 @pytest.fixture
@@ -168,10 +214,15 @@ def combined_filter_products(
     """
     brand_a, brand_b = brand_factory(), brand_factory()
     category_x, category_y = category_factory(), category_factory()
-    prices = [*range(20, 10, -1), 9.99, 30.01]
-    products = product_factory(
-        products=[ProductData(price=price) for price in prices], brand=brand_a, category=category_x
-    )
+    # The lowest matching price is inside the insertion, ID and name sequences.
+    # It appears alone on page two only under the requested descending price order.
+    prices = [20, 11, *range(19, 11, -1), 9.99, 30.01]
+    ids = sorted(str(ulid.new()) for _ in prices)
+    data = [
+        ProductData(id=product_id, name=f'{brand_a["name"]} {index:02}', price=price)
+        for index, (product_id, price) in enumerate(zip(ids, prices))
+    ]
+    products = product_factory(products=data, brand=brand_a, category=category_x)
     product_factory(products=[ProductData(price=10)], brand=brand_b, category=category_x)
     product_factory(products=[ProductData(price=15.50)], brand=brand_a, category=category_y)
     return products

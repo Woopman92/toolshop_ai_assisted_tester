@@ -6,8 +6,8 @@ from typing import Any
 import allure
 import pytest
 
-from checkers.errors import ProductOrderMismatchError
 from checkers.get_products import check_get_products_response
+from helpers.models import ObservedProductOrder
 from helpers.models import ProductData
 from helpers.models import ProductSort
 from tests.client import ApiClient
@@ -104,15 +104,22 @@ class TestGetProductsSorting:
 class TestGetProductsFilters:
 
     @allure.story('Include both price boundaries with and without sorting')
+    @pytest.mark.usefixtures('nonmatching_filter_products')
     @pytest.mark.current_behavior
-    @pytest.mark.parametrize('sort', [None, 'price,asc'], ids=['default-order', 'price-asc'])
+    @pytest.mark.parametrize(
+        'sort, expected_order', [(None, 'price'), ('price,desc', None)], ids=['default-order', 'price-desc']
+    )
     def test_get_products_price_range(
-        self, api: ApiClient, price_range_products: list[dict[str, Any]], sort: ProductSort | None
+        self,
+        api: ApiClient,
+        price_range_products: list[dict[str, Any]],
+        sort: ProductSort | None,
+        expected_order: ObservedProductOrder | None
     ) -> None:
         expected = [price_range_products[index] for index in (1, 3, 4)]
         response = api.get_products(between='price,10,30', sort=sort)
         # The contract does not specify whether both price boundaries are inclusive.
-        check_get_products_response(response, expected, sort=sort)
+        check_get_products_response(response, expected, sort=sort, expected_order=expected_order)
 
     @allure.story('Filter by brand, category or their intersection')
     @pytest.mark.parametrize(
@@ -179,38 +186,24 @@ class TestGetProductsFilters:
         check_get_products_response(response, [products[index] for index in indices])
 
     @allure.story('Filter by a parent or child category slug')
+    @pytest.mark.usefixtures('nonmatching_filter_products')
     @pytest.mark.current_behavior
     @pytest.mark.parametrize(
-        'category_index, indices',
-        [
-            pytest.param(
-                0, [0, 1],
-                marks=pytest.mark.xfail(
-                    reason='Expected ascending product IDs. Parent slug results can follow category ID order.',
-                    raises=ProductOrderMismatchError,
-                    strict=False
-                )
-            ),
-            (1, [1]),
-        ],
+        'category_index, indices, expected_order', [(0, [0, 1], 'category.id'), (1, [1], None)],
         ids=['parent', 'child']
     )
     def test_get_products_category_slug(
         self,
         api: ApiClient,
-        product_factory: Callable[..., list[dict[str, Any]]],
-        brand_factory: Callable[[], dict[str, str]],
-        category_factory: Callable[..., dict[str, str]],
+        category_slug_products: list[dict[str, Any]],
         category_index: int,
-        indices: list[int]
+        indices: list[int],
+        expected_order: ObservedProductOrder | None
     ) -> None:
-        brand = brand_factory()
-        parent = category_factory()
-        categories = [parent, category_factory(parent_id=parent['id']), category_factory()]
-        products = [product_factory(brand=brand, category=category)[0] for category in categories]
-        response = api.get_products(by_category_slug=categories[category_index]['slug'])
-        # The documentation does not specify inclusion of the parent and its direct children.
-        check_get_products_response(response, [products[index] for index in indices])
+        products = category_slug_products
+        response = api.get_products(by_category_slug=products[category_index]['category']['slug'])
+        # The parent slug includes direct children and returns products in observed category ID order.
+        check_get_products_response(response, [products[index] for index in indices], expected_order=expected_order)
 
     @allure.story('Select products for sale or rental')
     @pytest.mark.parametrize('rental, index', [(True, 1), (False, 0)], ids=['rental', 'sale'])
@@ -232,16 +225,12 @@ class TestGetProductsFilters:
         check_get_products_response(response, [products[0]])
 
     @allure.story('Select environmentally friendly products')
+    @pytest.mark.usefixtures('nonmatching_filter_products')
     @pytest.mark.current_behavior
-    @pytest.mark.xfail(
-        reason='Expected ascending product IDs. The eco filter can return products in CO2 rating order.',
-        raises=ProductOrderMismatchError,
-        strict=False
-    )
     def test_get_products_eco_friendly_filter(self, api: ApiClient, rated_products: list[dict[str, Any]]) -> None:
         # The contract does not specify that the eco filter selects ratings A and B.
         response = api.get_products(eco_friendly=True)
-        check_get_products_response(response, rated_products[:2])
+        check_get_products_response(response, rated_products[:2], expected_order='co2_rating')
 
     @allure.story('Return products with all CO2 ratings when the eco filter is inactive')
     @pytest.mark.current_behavior
@@ -270,10 +259,10 @@ class TestGetProductsFilters:
             by_brand=expected[0]['brand']['id'],
             by_category=expected[0]['category']['id'],
             between='price,10,30',
-            sort='price,asc',
+            sort='price,desc',
             page=page
         )
-        check_get_products_response(response, expected, expected_page=page, sort='price,asc')
+        check_get_products_response(response, expected, expected_page=page, sort='price,desc')
 
 
 @allure.feature('Product specification filters')

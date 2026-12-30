@@ -11,6 +11,7 @@ from requests import Response
 from checkers.errors import ProductOrderMismatchError
 from constants import PRODUCTS_PER_PAGE
 from helpers.catalog import prepare_expected_product_page
+from helpers.models import ObservedProductOrder
 from helpers.models import ProductSort
 from schemas.get_products import GET_PRODUCTS_EMPTY_PAGE_SCHEMA
 from schemas.get_products import GET_PRODUCTS_SCHEMA
@@ -37,19 +38,21 @@ def check_get_products_values(
     expected_products: list[dict[str, Any]],
     expected_page: int = 1,
     *,
-    sort: ProductSort | None = None
+    sort: ProductSort | None = None,
+    expected_order: ObservedProductOrder | None = None
 ) -> None:
     """
     Args:
         body: Response body already validated against the product page schema.
         expected_products: All matching products before sorting and pagination.
         expected_page: Requested page number.
-        sort: Requested sort, or None to expect ascending IDs.
+        sort: Explicit sort from the request.
+        expected_order: Observed ascending order for a filter when sort is omitted.
 
     Raises:
         AssertionError: Pagination or product values differ from the expectations.
         ProductOrderMismatchError: Only the order of the expected products differs.
-        ValueError: The expected products contain duplicate IDs or the page number is invalid.
+        ValueError: Duplicate expected IDs, invalid page number or conflicting order arguments.
     """
     if expected_page < 1:
         raise ValueError('Expected page must be positive')
@@ -61,7 +64,7 @@ def check_get_products_values(
         raise ValueError('Expected products must have unique IDs')
     expected_body = {
         'current_page': expected_page,
-        'data': prepare_expected_product_page(expected_products, expected_page, sort),
+        'data': prepare_expected_product_page(expected_products, expected_page, sort, expected_order=expected_order),
         'from': first if page_count else None,
         'last_page': max(1, (expected_total + PRODUCTS_PER_PAGE - 1) // PRODUCTS_PER_PAGE),
         'per_page': PRODUCTS_PER_PAGE,
@@ -86,14 +89,16 @@ def check_get_products_response(
     expected_products: list[dict[str, Any]],
     expected_page: int = 1,
     *,
-    sort: ProductSort | None = None
+    sort: ProductSort | None = None,
+    expected_order: ObservedProductOrder | None = None
 ) -> None:
     """
     Args:
         response: Catalog response with a validated HTTP status.
         expected_products: All matching products before sorting and pagination.
         expected_page: Requested page number.
-        sort: Requested sort, or None to expect ascending IDs.
+        sort: Explicit sort from the request.
+        expected_order: Observed ascending order for a filter when sort is omitted.
 
     Raises:
         AssertionError: The media type or response values are incorrect.
@@ -101,11 +106,11 @@ def check_get_products_response(
         jsonschema.exceptions.ValidationError: The response schema does not match.
         jsonschema.exceptions.SchemaError: The response schema is invalid.
         ProductOrderMismatchError: Only the order of the expected products differs.
-        ValueError: The expected products contain duplicate IDs or the page number is invalid.
+        ValueError: Duplicate expected IDs, invalid page number or conflicting order arguments.
     """
     content_type = response.headers.get('Content-Type', '').partition(';')[0].strip().lower()
     assert content_type == 'application/json'
     body = response.json()
     empty_page = (expected_page - 1) * PRODUCTS_PER_PAGE >= len(expected_products)
     check_get_products_schema(body, empty_page=empty_page)
-    check_get_products_values(body, expected_products, expected_page, sort=sort)
+    check_get_products_values(body, expected_products, expected_page, sort=sort, expected_order=expected_order)

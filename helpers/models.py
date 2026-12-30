@@ -5,6 +5,8 @@ from typing import Literal
 
 ProductSort = Literal['name,asc', 'name,desc', 'price,asc', 'price,desc']
 
+ObservedProductOrder = Literal['price', 'category.id', 'co2_rating']
+
 
 @dataclass
 class ProductData:
