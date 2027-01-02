@@ -103,10 +103,17 @@ curl -i http://localhost:8091/status
 
 The status endpoint should return HTTP 200 and JSON containing `version`, `environment` and `app_name`.
 
-Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. The pytest fixtures create their own administrator, image metadata and catalog data. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. Administrator and image data are cleared after the session. Keep the database exclusive to sequential test runs.
+Wait for MariaDB to be ready, then initialize the dedicated test database. The following command deletes its existing tables and recreates the schema. Run it only against a dedicated local test database. At the start of each pytest session, the `db` fixture deletes all existing rows from the business tables, API cache, `product_images` and `users`. See the [cleanup lists](helpers/database.py). The GET /products fixtures insert image metadata and catalog data with Peewee before querying the API. After every test, the shared cleanup fixture empties the listed business tables and API cache, including after a failed test setup. The shared image is cleared after the session. Keep the database exclusive to sequential test runs.
 
 ```sh
 SPRINT=sprint5 docker compose exec laravel-api php artisan migrate:fresh
+```
+
+Mark the dedicated database once after initialization and again after each `migrate:fresh`. The `db` fixture checks for the marker and all cleanup tables before deleting any rows. For an existing dedicated database with current migrations, run only the marker command.
+
+```sh
+SPRINT=sprint5 docker compose exec -T laravel-api php artisan tinker \
+  --execute="DB::statement('CREATE TABLE IF NOT EXISTS toolshop_pytest (id INT PRIMARY KEY)');"
 ```
 
 Switch to the test repository and create your local configuration from `.env.example`. Set `TOOLSHOP_COMPOSE_FILE` in `.env` to the path of the service's base `docker-compose.yml`, relative to the test repository or absolute. The provided example assumes the repositories are next to each other. Then check the database migration status and cache configuration before running pytest.
@@ -188,7 +195,7 @@ make test-local PYTEST_ARGS="tests/product/get_products -q"
 make test-local PYTEST_ARGS="-m positive -q"
 ```
 
-Peewee reflects the `users` and `product_images` tables in a session-scoped fixture before they are needed. The models follow the current migrated database schema automatically. Test collection and code quality checks can run without a database connection.
+Peewee reflects the `product_images`, `brands`, `categories`, `products` and `product_specs` tables in a session-scoped fixture before they are needed. The models follow the current migrated database schema automatically. Test collection and code quality checks can run without a database connection.
 
 ## 7. Configuration and Reports
 

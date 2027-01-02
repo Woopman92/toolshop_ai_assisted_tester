@@ -4,18 +4,14 @@ import math
 import os
 from collections.abc import Callable
 from collections.abc import Iterator
-from secrets import token_urlsafe
 from time import sleep
 from typing import Any
 from uuid import uuid4
 
-import bcrypt
 import pytest
 import ulid
-from peewee import SQL
 from peewee import Model
 from peewee import MySQLDatabase
-from peewee import Table
 from playhouse.reflection import Introspector
 from requests import RequestException
 
@@ -31,6 +27,7 @@ from helpers.database import SESSION_DATA_TABLES
 from helpers.database import TEST_DATA_TABLES
 from helpers.database import clear_tables
 from helpers.database import configure_database
+from helpers.database import load_catalog_products
 from helpers.models import ProductData
 from tests.client import ApiClient
 from tests.session import ApiSession
@@ -81,7 +78,7 @@ def service_available(api: ApiClient) -> None:
 
 @pytest.fixture(scope='session')
 def db(service_available: None) -> Iterator[MySQLDatabase]:
-    """Open a Peewee connection to the dedicated local Toolshop database.
+    """Open the dedicated local Toolshop database and clear test data before the session.
 
     Args:
         service_available: API readiness dependency, completed before any database access.
@@ -90,29 +87,28 @@ def db(service_available: None) -> Iterator[MySQLDatabase]:
         A connected database using the PyMySQL driver.
 
     Raises:
-        pytest.exit.Exception: The configured API is outside the local environment.
+        pytest.exit.Exception: The database configuration is invalid or the API is not local.
+        CleanupError: One or more tables could not be emptied.
     """
     try:
         database = configure_database()
     except ValueError as error:
         pytest.exit(str(error), returncode=2)
     with database.connection_context():
-        # Bulk cleanup is authorized only for a fresh, dedicated test store.
-        for name in (*TEST_DATA_TABLES, *SESSION_DATA_TABLES):
-            if name == 'cache':
-                continue
-            table = Table(name).bind(database)
-            if table.select(SQL('1')).exists():
-                pytest.exit(
-                    f'Expected an empty test table: {name}. Prepare the dedicated database first.', returncode=2
-                )
-        clear_tables(database, ('cache', ))
+        tables = (*TEST_DATA_TABLES, *SESSION_DATA_TABLES, 'users')
+        available = set(database.get_tables())
+        if 'toolshop_pytest' not in available:
+            pytest.exit('Missing toolshop_pytest marker. Prepare the dedicated test database first.', returncode=2)
+        missing = set(tables) - available
+        if missing:
+            pytest.exit(f'Missing test tables: {sorted(missing)}', returncode=2)
+        clear_tables(database, tables)
         yield database
 
 
 @pytest.fixture(scope='session')
 def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
-    """Reflect the required reference tables once per test session.
+    """Reflect the required reference and catalog tables once per test session.
 
     Args:
         db: Connected local database.
@@ -123,7 +119,7 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
     Raises:
         RuntimeError: A required table is missing from the migrated schema.
     """
-    tables = ['users', 'product_images']
+    tables = ['product_images', 'brands', 'categories', 'products', 'product_specs']
     models = Introspector.from_database(db).generate_models(table_names=tables)
     missing = set(tables) - models.keys()
     if missing:
@@ -132,20 +128,16 @@ def db_models(db: MySQLDatabase) -> dict[str, type[Model]]:
 
 
 @pytest.fixture(scope='session', autouse=True)
-def reference_data(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[dict[str, dict[str, str]]]:
-    """Create the administrator and image shared by the local test session.
+def product_image_id(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iterator[str]:
+    """Create the image shared by the local test session.
 
     Args:
         db: Connected local database.
         db_models: Reflected reference table models.
 
     Yields:
-        Administrator credentials and image metadata for API scenarios.
+        The ID of the session-owned product image.
     """
-    admin_id = str(ulid.new())
-    admin = {'email': f'qa-{admin_id.lower()}@example.invalid', 'password': token_urlsafe(24)}
-    # Laravel uses the PHP-compatible $2y$ bcrypt prefix.
-    password_hash = bcrypt.hashpw(admin['password'].encode(), bcrypt.gensalt()).decode().replace('$2b$', '$2y$', 1)
     image_id = str(ulid.new())
     image = {
         'id': image_id,
@@ -157,17 +149,8 @@ def reference_data(db: MySQLDatabase, db_models: dict[str, type[Model]]) -> Iter
         'title': 'QA product image',
     }
     try:
-        with db.atomic():
-            db_models['users'].create(
-                id=admin_id,
-                first_name='QA',
-                last_name='Admin',
-                email=admin['email'],
-                password=password_hash,
-                role='admin'
-            )
-            db_models['product_images'].create(**image)
-        yield {'admin': admin, 'image': image}
+        db_models['product_images'].create(**image)
+        yield image_id
     finally:
         clear_tables(db, SESSION_DATA_TABLES)
 
@@ -198,30 +181,99 @@ def clean_test_data(db: MySQLDatabase, request: pytest.FixtureRequest) -> Iterat
 
 
 @pytest.fixture
-def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -> Callable[..., list[dict[str, Any]]]:
-    """Provide a factory for creating catalog products through the API.
+def brand_factory(db_models: dict[str, type[Model]]) -> Callable[[], dict[str, str]]:
+    """Provide a factory for test-owned brands.
 
     Args:
-        api: Guest API client.
-        reference_data: Session-owned reference data.
+        db_models: Reflected catalog models.
+
+    Returns:
+        A callable returning the expected nested brand representation.
+    """
+
+    def create_brand() -> dict[str, str]:
+        """Create a unique brand and return its expected catalog fields.
+
+        Returns:
+            Brand ID and name.
+        """
+        marker = uuid4().hex
+        row = db_models['brands'].create(id=str(ulid.new()), name=f'Brand {marker}', slug=f'brand-{marker}')
+        return {'id': row.id, 'name': row.name}
+
+    return create_brand
+
+
+@pytest.fixture
+def category_factory(db_models: dict[str, type[Model]]) -> Callable[..., dict[str, str]]:
+    """Provide a factory for test-owned categories.
+
+    Args:
+        db_models: Reflected catalog models.
+
+    Returns:
+        A callable returning the expected nested category representation.
+    """
+
+    def create_category(*, parent_id: str | None = None) -> dict[str, str]:
+        """Create a unique category, optionally below an existing parent.
+
+        Args:
+            parent_id: Existing parent category ID, if any.
+
+        Returns:
+            Category ID, name and slug.
+        """
+        marker = uuid4().hex
+        row = db_models['categories'].create(
+            id=str(ulid.new()), name=f'Category {marker}', slug=f'category-{marker}', parent_id=parent_id
+        )
+        return {'id': row.id, 'name': row.name, 'slug': row.slug}
+
+    return create_category
+
+
+@pytest.fixture
+def product_factory(
+    db_models: dict[str, type[Model]],
+    product_image_id: str,
+    brand_factory: Callable[[], dict[str, str]],
+    category_factory: Callable[..., dict[str, str]],
+) -> Callable[..., list[dict[str, Any]]]:
+    """Provide a factory for inserting catalog products with Peewee.
+
+    Args:
+        db_models: Reflected catalog models.
+        product_image_id: Session-owned image ID.
+        brand_factory: Factory for catalog brands.
+        category_factory: Factory for catalog categories.
 
     Returns:
         A callable that creates products and returns their expected representations.
     """
 
-    def create_products(count: int | None = None, *, products: list[ProductData] | None = None) -> list[dict[str, Any]]:
-        """Create a batch of products sharing a new brand, category and reference image.
+    def create_products(
+        count: int | None = None,
+        *,
+        products: list[ProductData] | None = None,
+        brand: dict[str, str] | None = None,
+        category: dict[str, str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Create a batch of products sharing a brand, category and reference image.
 
         Args:
             count: Number of products with default fields; defaults to one.
-            products: Explicit product data, one instance per product.
+            products: Explicit product data, one instance per product. Omitted IDs receive fresh ULIDs.
+            brand: Existing brand representation; creates one if omitted.
+            category: Existing category representation; creates one if omitted.
 
         Returns:
-            Expected product representations based on input and assigned IDs.
+            Expected product representations read from the database in creation order.
 
         Raises:
-            ValueError: Both inputs are provided or count is negative.
+            ValueError: Invalid inputs or saved products unsuitable for the catalog scenario.
             TypeError: An item is not a ProductData instance.
+            AssertionError: Saved product fields differ from the inserted values.
         """
         if count is not None and products is not None:
             raise ValueError('Specify either count or products')
@@ -236,46 +288,27 @@ def product_factory(api: ApiClient, reference_data: dict[str, dict[str, str]]) -
         if not product_data:
             return []
 
-        product_image = reference_data['image']
         marker = f'qa-{uuid4().hex}'
-        brand_data = {'name': f'Brand {marker}', 'slug': f'brand-{marker}'}
-        brand_response = api.store_brand(brand_data)
-        brand_id = brand_response.json()['id']
-        category_data = {'name': f'Category {marker}', 'slug': f'category-{marker}'}
-        category_response = api.store_category(category_data)
-        category_id = category_response.json()['id']
+        brand = brand_factory() if brand is None else brand
+        category = category_factory() if category is None else category
 
-        expected = []
+        rows = []
         for index, product in enumerate(product_data, start=1):
-            payload = {
+            rows.append({
+                'id': product.id if product.id is not None else str(ulid.new()),
                 'name': product.name if product.name is not None else f'Product {marker}-{index}',
-                'description': product.description if product.description is not None else f'Test product {index}',
+                'description':
+                    product.description if product.description is not None else f'Test product {marker}-{index}',
                 'price': product.price,
                 'stock': product.stock,
                 'co2_rating': product.co2_rating,
                 'is_location_offer': product.is_location_offer,
                 'is_rental': product.is_rental,
-                'brand_id': brand_id,
-                'category_id': category_id,
-                'product_image_id': product_image['id'],
-            }
-            # Sprint 5 currently returns 201 for creation, although OpenAPI lists 200.
-            response = api.store_product(payload, expected_status_code=201)
-            product_id = response.json()['id']
-            expected.append({
-                'id': product_id,
-                'name': payload['name'],
-                'description': payload['description'],
-                'price': payload['price'],
-                'is_location_offer': payload['is_location_offer'],
-                'is_rental': payload['is_rental'],
-                'in_stock': (payload['stock'] or 0) > 0,
-                'co2_rating': payload['co2_rating'],
-                'is_eco_friendly': (payload['co2_rating'] or '').upper() in {'A', 'B'},
-                'brand': {'id': brand_id, 'name': brand_data['name']},
-                'category': {'id': category_id, **category_data},
-                'product_image': product_image.copy(),
+                'brand_id': brand['id'],
+                'category_id': category['id'],
+                'product_image_id': product_image_id,
             })
-        return expected
+        db_models['products'].insert_many(rows).execute()
+        return load_catalog_products(db_models, rows)
 
     return create_products

@@ -74,3 +74,14 @@ GET_PRODUCTS_SCHEMA = {
         },
     },
 }
+
+# The local paginator returns null boundaries on empty pages, unlike OpenAPI.
+GET_PRODUCTS_EMPTY_PAGE_SCHEMA = {
+    **GET_PRODUCTS_SCHEMA,
+    'properties': {
+        **GET_PRODUCTS_SCHEMA['properties'],
+        'from': {'type': 'null'},
+        'to': {'type': 'null'},
+        'data': {'type': 'array', 'maxItems': 0},
+    },
+}
